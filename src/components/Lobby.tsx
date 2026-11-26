@@ -7,6 +7,7 @@ import {
   NIGHT_STEP_BY_KEY,
   patchFromRuleSet,
   RULE_SETS,
+  sanitizeNightOrder,
   type NightStepKey,
 } from '../data/ruleSets'
 import { QrCode, Stepper, Toggle, useCopy } from './ui'
@@ -30,7 +31,7 @@ export function Lobby({
   const [roleQuery, setRoleQuery] = useState('')
   const me = view.you
   const isAdmin = !!me?.isAdmin
-  const nightOrder = view.config.nightOrder ?? DEFAULT_NIGHT_ORDER
+  const nightOrder = sanitizeNightOrder(view.config.nightOrder ?? DEFAULT_NIGHT_ORDER)
 
   const url = useMemo(() => {
     try {
@@ -46,6 +47,9 @@ export function Lobby({
   )
   const players = view.players.length
   const hasWolf = ROLE_LIST.some(
+    (r) => r.team === 'wolf' && (view.config.roleCounts[r.id] ?? 0) > 0,
+  )
+  const configuredWolves = ROLE_LIST.filter(
     (r) => r.team === 'wolf' && (view.config.roleCounts[r.id] ?? 0) > 0,
   )
 
@@ -93,6 +97,11 @@ export function Lobby({
       (step): step is NonNullable<typeof step> =>
         step !== undefined &&
         (step.key === 'wolves' ? hasWolf : !step.role || (view.config.roleCounts[step.role] ?? 0) > 0),
+    )
+    .map((step) =>
+      step.key === 'wolves' && configuredWolves.length
+        ? { ...step, label: `狼人狩獵（${configuredWolves.map((role) => role.name).join('、')}）` }
+        : step,
     )
 
   return (
@@ -207,7 +216,7 @@ export function Lobby({
         <section className="night-order-config">
           <p className="config-label">夜晚行動順序</p>
           <p className="tiny muted">
-            預設先第三方、再好人、最後狼人行動；常見角色依守衛 → 狼人 → 女巫 → 預言家排列。未配置的角色會自動略過，可用箭頭自訂。
+            預設先第三方、再好人、最後狼人行動；常見角色依守衛 → 狼人 → 女巫 → 預言家排列。狼隊共用狩獵步驟，另有夜技的角色會獨立列出；未配置的角色自動略過。
           </p>
           <ol className="night-order-list">
             {orderedNightSteps.map((step, index) => {

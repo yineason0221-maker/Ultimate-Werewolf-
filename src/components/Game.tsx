@@ -49,7 +49,15 @@ function PhaseHead({ view, remain }: { view: ClientState; remain: number }) {
   )
 }
 
-function BroadcastFeed({ view, onReplay }: { view: ClientState; onReplay: (t: string) => void }) {
+function BroadcastFeed({
+  view,
+  onReplay,
+  canReplay,
+}: {
+  view: ClientState
+  onReplay: (t: string) => void
+  canReplay: boolean
+}) {
   const shown = view.broadcasts.slice(-4).reverse()
   if (!shown.length) return null
   return (
@@ -61,9 +69,11 @@ function BroadcastFeed({ view, onReplay }: { view: ClientState; onReplay: (t: st
             <p>{b.text}</p>
             <span>{timeOf(b.at)}</span>
           </div>
-          <button className="link-btn" onClick={() => onReplay(b.text)} title="重新朗讀">
-            ♪
-          </button>
+          {canReplay && (
+            <button className="link-btn" onClick={() => onReplay(b.text)} title="重新朗讀">
+              ♪
+            </button>
+          )}
         </div>
       ))}
     </div>
@@ -911,7 +921,7 @@ export function GameScreen({
     <div className="game">
       <div className="game-main">
         <PhaseHead view={view} remain={remain} />
-        <BroadcastFeed view={view} onReplay={voice.speak} />
+        <BroadcastFeed view={view} onReplay={voice.speak} canReplay={!!view.you?.isAdmin} />
         {view.phase === 'reveal' && <RevealStage view={view} />}
         {view.phase === 'night' && <NightStage view={view} send={send} />}
         {view.phase === 'dawn' && <DawnStage view={view} />}
@@ -921,9 +931,11 @@ export function GameScreen({
         {view.phase === 'shot' && <ShotStage view={view} send={send} />}
         {view.phase === 'gameOver' && <OverStage view={view} send={send} />}
         {view.phase !== 'reveal' && view.phase !== 'gameOver' && <MyRoleCard view={view} />}
-        <button className="voice-inline" onClick={voice.toggle}>
-          {voice.enabled ? '🔊 法官語音：開啟' : '🔇 法官語音：關閉'}
-        </button>
+        {view.you?.isAdmin && (
+          <button className="voice-inline" onClick={voice.toggle}>
+            {voice.enabled ? '🔊 法官語音：開啟' : '🔇 法官語音：關閉'}
+          </button>
+        )}
       </div>
       <aside className="game-side">
         <PlayerBoard view={view} />

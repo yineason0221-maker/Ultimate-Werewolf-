@@ -20,7 +20,8 @@ export function Room({
   const { copied, copy } = useCopy()
   const [leaving, setLeaving] = useState(false)
   const view = room.view
-  useAutoSpeak(voice.enabled, view?.broadcasts ?? [], voice.speak)
+  const isHost = !!view?.you?.isAdmin
+  useAutoSpeak(isHost && voice.enabled, view?.broadcasts ?? [], voice.speak)
 
   if (!view) {
     return (
@@ -37,8 +38,6 @@ export function Room({
       </div>
     )
   }
-
-  const isHost = !!view.you?.isAdmin
 
   return (
     <div className="room">
@@ -61,14 +60,16 @@ export function Room({
         </div>
 
         <div className="top-actions">
-          <button
-            className={`icon-btn voice-btn ${voice.enabled ? 'on' : ''}`}
-            onClick={voice.toggle}
-            title="切換法官語音"
-            disabled={!voice.supported}
-          >
-            {voice.enabled ? '🔊' : '🔇'}
-          </button>
+          {isHost && (
+            <button
+              className={`icon-btn voice-btn ${voice.enabled ? 'on' : ''}`}
+              onClick={voice.toggle}
+              title="切換房主裝置上的法官語音"
+              disabled={!voice.supported}
+            >
+              {voice.enabled ? '🔊' : '🔇'}
+            </button>
+          )}
           <ThemeButton theme={theme} onToggle={onToggleTheme} />
           <button className="icon-btn leave-btn" onClick={() => setLeaving(true)} title="離開房間">
             離開

@@ -99,7 +99,7 @@ export function Landing({
         <div className="landing-cards">
           <section className="card hero-card">
             <h2>建立新房間</h2>
-            <p className="muted">你會成為房主與系統法官，可以設定角色、流程與所有規則。</p>
+            <p className="muted">你會成為玩家兼房主，可以設定規則並控制法官；法官語音只在你的裝置播放。</p>
             <label className="field">
               <span>你的名字</span>
               <input

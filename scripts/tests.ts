@@ -1,5 +1,5 @@
 import { addSeat, advance, handleIntent, newLobby, startGame, updateConfig } from '../src/game/engine'
-import { patchFromRuleSet } from '../src/data/ruleSets'
+import { NIGHT_STEP_DEFS, patchFromRuleSet, sanitizeNightOrder } from '../src/data/ruleSets'
 import { CODEX } from '../src/data/codex'
 import { codexRoleId, isWolfRole, ROLE_LIST, ROLES, roleMechanic } from '../src/data/roles'
 import type { GameState, NightState, RoleId, Intent } from '../src/types'
@@ -46,6 +46,10 @@ function assert(c: boolean, msg: string) {
   assert(defaultOrder.indexOf(thirdStep.id) < defaultOrder.indexOf('guard'), '預設先安排第三方行動')
   assert(defaultOrder.indexOf('guard') < defaultOrder.indexOf(goodStep.id), '預設好人角色接續行動')
   assert(defaultOrder.indexOf('wolfBeauty') < defaultOrder.indexOf(wolfStep.id), '預設狼人特殊行動在狼隊後')
+  assert(
+    sanitizeNightOrder(['guard', 'wolves', 'witch', 'seer']).includes(goodStep.id),
+    '舊房間的夜晚順序會補上新增角色',
+  )
 }
 
 // 0b. 自訂夜晚順序並支援 133 位玩家入座
@@ -90,6 +94,12 @@ function assert(c: boolean, msg: string) {
       return !!id && ROLES[id]?.id === id
     }),
     '每筆圖鑑資料都對應到可玩角色（包含不同譯名）',
+  )
+  assert(
+    ROLE_LIST.filter((role) => role.id.startsWith('codex') && role.night).every((role) =>
+      NIGHT_STEP_DEFS.some((step) => step.role === role.id),
+    ),
+    '每個新增的夜間角色都有可調整的行動順序項目',
   )
   let allPlayable = true
   for (const [index, role] of ROLE_LIST.entries()) {
@@ -213,6 +223,22 @@ function assert(c: boolean, msg: string) {
   s = { ...s, phase: 'voteResult', day: 2 }
   s = advance(s)
   assert(s.phase === 'gameOver' && s.winner === 'third', '狼人與好人退場後第三方獲勝')
+}
+
+// 0f. 房主席位同時具有玩家行動權
+{
+  console.log('0f. 房主參與遊戲')
+  let s = setup(['seer', 'wolf', 'villager', 'villager'])
+  const host = seat(s, 'P0')
+  host.role = 'seer'
+  s = fakeNight(s, { steps: [{ key: 'seer', label: '預言家（查驗）', role: 'seer' }] })
+  const target = s.seats.find((player) => player.alive && player.id !== host.id)!
+  const action = handleIntent(s, host.id, { t: 'night', target: target.id })
+  assert(host.isAdmin && !action.error, '房主可以使用自己的角色技能')
+
+  s = { ...s, phase: 'vote', votes: {} }
+  const vote = handleIntent(s, host.id, { t: 'vote', target: target.id })
+  assert(!vote.error && vote.state.votes[host.id] === target.id, '房主可以正常參與投票')
 }
 
 function voteAll(s: GameState, targetName: string): GameState {
