@@ -11,7 +11,14 @@ import type {
   Seat,
   VoteSummary,
 } from '../types.ts'
-import { ROLES, isWolfRole } from '../data/roles.ts'
+import { ROLES, isWolfRole, roleMechanic } from '../data/roles.ts'
+import {
+  DEFAULT_NIGHT_ORDER,
+  NIGHT_STEP_BY_KEY,
+  patchFromRuleSet,
+  sanitizeNightOrder,
+  type NightStepKey,
+} from '../data/ruleSets.ts'
 
 export const MIN_SEATS = 4
 
@@ -22,18 +29,22 @@ export function clone<T>(v: T): T {
 }
 
 export function defaultConfig(): GameConfig {
+  const pack = patchFromRuleSet('classic')
   return {
-    roleCounts: { wolf: 2, seer: 1, witch: 1, villager: 2 },
+    roleCounts: pack.roleCounts ?? { wolf: 2, seer: 1, witch: 1, villager: 2 },
     revealSeconds: 20,
     stepSeconds: 30,
     dawnSeconds: 15,
     discussSeconds: 180,
     voteSeconds: 60,
     shotSeconds: 25,
-    sheriff: true,
-    witchSelfSave: false,
+    sheriff: pack.sheriff ?? true,
+    witchSelfSave: pack.witchSelfSave ?? false,
     autoAdvance: true,
     revealDeathRole: false,
+    ruleSetId: pack.ruleSetId ?? 'classic',
+    nightOrder: sanitizeNightOrder(pack.nightOrder ?? DEFAULT_NIGHT_ORDER),
+    sameGuardHealKills: pack.sameGuardHealKills ?? true,
   }
 }
 
@@ -59,6 +70,7 @@ function baseSeat(name: string, isAdmin: boolean): Seat {
     extraLives: 0,
     loverId: null,
     charmed: false,
+    silenced: false,
     deathReason: null,
     deathDay: null,
     privateLog: [],
@@ -157,6 +169,9 @@ export function updateConfig(s0: GameState, patch: Partial<GameConfig>): GameSta
   const s = clone(s0)
   if (s.phase !== 'lobby') return s0
   const next = { ...s.config, ...patch }
+  const changesRules = ['roleCounts', 'sheriff', 'witchSelfSave', 'nightOrder', 'sameGuardHealKills'].some(
+    (key) => key in patch,
+  )
   const clamp = (v: number, min: number, max: number) => Math.max(min, Math.min(max, Math.round(v || 0)))
   s.config = {
     ...next,
@@ -166,6 +181,14 @@ export function updateConfig(s0: GameState, patch: Partial<GameConfig>): GameSta
     discussSeconds: clamp(next.discussSeconds, 30, 1800),
     voteSeconds: clamp(next.voteSeconds, 15, 600),
     shotSeconds: clamp(next.shotSeconds, 10, 120),
+    ruleSetId:
+      typeof patch.ruleSetId === 'string' && patch.ruleSetId
+        ? patch.ruleSetId
+        : changesRules
+          ? 'custom'
+          : s.config.ruleSetId,
+    nightOrder: sanitizeNightOrder(next.nightOrder),
+    sameGuardHealKills: !!next.sameGuardHealKills,
   }
   return s
 }
@@ -175,29 +198,24 @@ export function updateConfig(s0: GameState, patch: Partial<GameConfig>): GameSta
 function buildNightSteps(s: GameState): NightState['steps'] {
   const alive = s.seats.filter((p) => p.alive)
   const has = (r: RoleId) => alive.some((p) => p.role === r)
+  const order = sanitizeNightOrder(s.config.nightOrder)
   const steps: NightState['steps'] = []
-  if (s.day === 1 && has('cupid')) steps.push({ key: 'cupid', label: '邱比特（連結情侶）', role: 'cupid' })
-  if (has('guard')) steps.push({ key: 'guard', label: '守衛（守護）', role: 'guard' })
-  if (alive.some((p) => isWolfRole(p.role))) steps.push({ key: 'wolves', label: '狼人（狩獵）', team: 'wolf' })
-  if (has('wolfBeauty')) steps.push({ key: 'wolfBeauty', label: '狼美人（魅惑）', role: 'wolfBeauty' })
-  if (has('seer')) steps.push({ key: 'seer', label: '預言家（查驗）', role: 'seer' })
-  if (has('witch')) steps.push({ key: 'witch', label: '女巫（解藥與毒藥）', role: 'witch' })
-  if (has('raven')) steps.push({ key: 'raven', label: '烏鴉（標記）', role: 'raven' })
-  if (has('gravekeeper')) steps.push({ key: 'gravekeeper', label: '守墓人（查驗）', role: 'gravekeeper' })
+  for (const key of order) {
+    const def = NIGHT_STEP_BY_KEY[key as NightStepKey]
+    if (!def) continue
+    if (def.firstNightOnly && s.day !== 1) continue
+    if (key === 'wolves') {
+      if (!alive.some((p) => isWolfRole(p.role))) continue
+    } else if (def.role && !has(def.role)) continue
+    steps.push({ key: def.key, label: def.label, role: def.role, team: def.team })
+  }
   if (!steps.length) steps.push({ key: 'quiet', label: '寂靜之夜' })
   return steps
 }
 
-const STEP_CAST: Record<string, string> = {
-  cupid: '邱比特請睜眼，選擇兩位玩家成為情侶。',
-  guard: '守衛請睜眼，選擇今晚要守護的人。',
-  wolves: '狼人請睜眼，選擇今晚的獵物。',
-  wolfBeauty: '狼美人請睜眼，選擇今晚要魅惑的人。',
-  seer: '預言家請睜眼，選擇要查驗的玩家。',
-  witch: '女巫請睜眼，今晚可以救人，也可以毒人。',
-  raven: '烏鴉請睜眼，選擇要標記的人。',
-  gravekeeper: '守墓人請睜眼，查驗昨天被放逐的人。',
-  quiet: '今夜風平浪靜。',
+function stepCast(key: string): string {
+  if (key === 'quiet') return '今夜風平浪靜。'
+  return NIGHT_STEP_BY_KEY[key as NightStepKey]?.cast ?? key
 }
 
 function enterStep(s: GameState) {
@@ -205,7 +223,7 @@ function enterStep(s: GameState) {
   const step = n.steps[n.index]
   s.deadline = Date.now() + s.config.stepSeconds * 1000
   if (!n.acted[step.key]) n.acted[step.key] = []
-  pushCast(s, `第 ${s.day} 夜｜${STEP_CAST[step.key] ?? step.label}`)
+  pushCast(s, `第 ${s.day} 夜｜${stepCast(step.key)}`)
 }
 
 export function startNight(s0: GameState): GameState {
@@ -229,13 +247,19 @@ export function startNight(s0: GameState): GameState {
     cupidB: null,
     graveTarget: null,
     extraDeaths: [],
+    protectedTargets: [],
+    voteBonusTargets: [],
+    silencedTargets: [],
+    roleKills: [],
+    roleChanges: [],
     acted: {},
   }
+  s.seats.forEach((p) => (p.silenced = false))
   s.phase = 'night'
   s.deadline = Date.now() + s.config.stepSeconds * 1000
   pushCast(s, first ? `遊戲開始！共 ${s.seats.length} 位玩家。天黑請閉眼。` : `第 ${s.day} 夜，天黑請閉眼。`)
   s.night.acted[s.night.steps[0].key] = []
-  pushCast(s, `第 ${s.day} 夜｜${STEP_CAST[s.night.steps[0].key] ?? s.night.steps[0].label}`)
+  pushCast(s, `第 ${s.day} 夜｜${stepCast(s.night.steps[0].key)}`)
   pushLog(s, `第 ${s.day} 夜開始`)
   return s
 }
@@ -248,6 +272,9 @@ export function startGame(s0: GameState): { state: GameState; error?: string } {
   const counts: Partial<Record<RoleId, number>> = {}
   let total = 0
   for (const [k, v] of Object.entries(s.config.roleCounts)) {
+    if (!ROLES[k as RoleId]) {
+      return { state: s0, error: `角色設定包含未知角色：${k}` }
+    }
     const n = Math.max(0, Math.floor(v || 0))
     if (n > 0) {
       counts[k as RoleId] = n
@@ -257,7 +284,10 @@ export function startGame(s0: GameState): { state: GameState; error?: string } {
   if (total > s.seats.length) {
     return { state: s0, error: `角色數量（${total}）超過玩家數量（${s.seats.length}），請減少角色。` }
   }
-  if (!(counts.wolf || counts.wolfKing || counts.whiteWolfKing || counts.hiddenWolf || counts.wolfBeauty)) {
+  const hasWolf = Object.entries(counts).some(
+    ([role, count]) => (count ?? 0) > 0 && ROLES[role as RoleId]?.team === 'wolf',
+  )
+  if (!hasWolf) {
     return { state: s0, error: '至少需要一名狼人陣營角色。' }
   }
   if (s.seats.length - total > 0) {
@@ -283,6 +313,7 @@ export function startGame(s0: GameState): { state: GameState; error?: string } {
     p.extraLives = p.role === 'elder' ? 1 : 0
     p.loverId = null
     p.charmed = false
+    p.silenced = false
     p.deathReason = null
     p.deathDay = null
     p.privateLog = []
@@ -390,16 +421,20 @@ function endNight(s: GameState): GameState {
   const n = s.night
   if (!n) return s
   const deaths: { id: string; reason: DeathReason }[] = []
+  const protectedTargets = n.protectedTargets ?? []
 
   const victimId = n.wolfTarget
   if (victimId) {
     const victim = seatById(s, victimId)
     if (victim?.alive) {
-      const guarded = n.guardTarget === victimId
+      const guarded = n.guardTarget === victimId || protectedTargets.includes(victimId)
       const healed = n.heal
       const isFox = victim.role === 'fox'
       if (isFox) {
         note(victim, '你免疫了今晚的狼人襲擊。')
+      } else if (s.config.sameGuardHealKills && guarded && healed) {
+        deaths.push({ id: victimId, reason: 'wolf' })
+        pushLog(s, `${victim.name} 同守同救，藥性相沖而死亡`)
       } else if (!guarded && !healed) {
         if (victim.role === 'elder' && victim.extraLives > 0) {
           victim.extraLives -= 1
@@ -409,13 +444,19 @@ function endNight(s: GameState): GameState {
           deaths.push({ id: victimId, reason: 'wolf' })
         }
       }
-      if (guarded) pushLog(s, `${victim.name} 被守衛守護`)
-      if (healed) pushLog(s, `${victim.name} 被女巫救回`)
+      if (guarded && !(s.config.sameGuardHealKills && healed)) pushLog(s, `${victim.name} 被守衛守護`)
+      if (healed && !(s.config.sameGuardHealKills && guarded)) pushLog(s, `${victim.name} 被女巫救回`)
     }
   }
   if (n.poison) {
     const p = seatById(s, n.poison)
     if (p?.alive) deaths.push({ id: p.id, reason: 'poison' })
+  }
+  for (const id of n.roleKills ?? []) {
+    const p = seatById(s, id)
+    if (p?.alive && !protectedTargets.includes(id) && n.guardTarget !== id) {
+      deaths.push({ id, reason: 'roleSkill' })
+    }
   }
   for (const id of n.extraDeaths) {
     const p = seatById(s, id)
@@ -425,6 +466,25 @@ function endNight(s: GameState): GameState {
 
   const died = applyDeaths(s, deaths)
   s.lastNightDeaths = [...died]
+
+  for (const targetId of n.silencedTargets ?? []) {
+    const target = seatById(s, targetId)
+    if (target?.alive) target.silenced = true
+  }
+  for (const change of n.roleChanges ?? []) {
+    const actor = seatById(s, change.actorId)
+    const target = seatById(s, change.targetId)
+    if (!actor?.alive || !target?.role) continue
+    if (change.mechanic === 'copy') {
+      actor.role = target.role
+      note(actor, `你複製了 ${target.name} 的角色：${ROLES[target.role].name}。`)
+    } else {
+      const actorTeam = ROLES[actor.role!].team
+      const convertedRole = actorTeam === 'wolf' ? 'wolf' : actorTeam === 'third' ? 'fox' : 'villager'
+      target.role = convertedRole
+      note(target, `你被轉化為${ROLES[convertedRole].name}。`)
+    }
+  }
 
   const names = [...died].map((id) => nameOf(s, id))
   if (!names.length) {
@@ -516,6 +576,7 @@ function reasonLabel(r: DeathReason): string {
     seer: '被預言家查驗',
     explode: '白狼王自爆',
     charm: '狼美人魅惑',
+    roleSkill: '角色技能',
   }
   return map[r]
 }
@@ -554,7 +615,7 @@ function beginVote(s: GameState): GameState {
 function tally(s: GameState, label: string, weighted: boolean): VoteSummary {
   const counts: Record<string, number> = {}
   for (const p of s.seats) {
-    if (!p.alive || !p.canVote) continue
+    if (!p.alive || !p.canVote || p.silenced) continue
     const target = s.votes[p.id]
     if (!target || target === 'skip') continue
     const w = weighted && p.sheriff ? 1.5 : 1
@@ -563,6 +624,11 @@ function tally(s: GameState, label: string, weighted: boolean): VoteSummary {
   if (weighted && s.night?.raven) {
     const r = s.night.raven
     if (seatById(s, r)?.alive) counts[r] = (counts[r] ?? 0) + 1
+  }
+  if (weighted && s.night?.voteBonusTargets?.length) {
+    for (const id of s.night.voteBonusTargets) {
+      if (seatById(s, id)?.alive) counts[id] = (counts[id] ?? 0) + 1
+    }
   }
   const list = Object.entries(counts)
     .map(([id, votes]) => ({ id, name: nameOf(s, id), votes }))
@@ -670,6 +736,9 @@ function checkWin(s: GameState): boolean {
   const wolves = alive.filter((p) => isWolfRole(p.role))
   const others = alive.filter((p) => !isWolfRole(p.role))
   if (wolves.length === 0) {
+    if (alive.length > 0 && alive.every((p) => ROLES[p.role!].team === 'third')) {
+      return setWin(s, 'third', '狼人與好人都已退場，存活的第三方獲勝！')
+    }
     return setWin(s, 'good', '所有狼人都已被淘汰，好人陣營獲勝！')
   }
   if (wolves.length >= others.length) {
@@ -766,6 +835,7 @@ export function handleIntent(
         p.canVote = true
         p.loverId = null
         p.charmed = false
+        p.silenced = false
         p.extraLives = 0
         p.deathReason = null
         p.deathDay = null
@@ -798,6 +868,9 @@ export function handleIntent(
     case 'chat': {
       const text = intent.text.trim().slice(0, 400)
       if (!text) return { state: s0 }
+      if (me.silenced && me.alive && s.phase !== 'night') {
+        return { state: s0, error: '你今晚被禁言，白天無法發言。' }
+      }
       const last = [...s.chat].reverse().find((c) => c.from === me.id)
       if (last && Date.now() - last.at < 350) return { state: s0, error: '訊息送得太快了。' }
       let channel: ChatMsg['channel'] = 'day'
@@ -812,7 +885,7 @@ export function handleIntent(
     }
     case 'vote': {
       if (s.phase !== 'vote' && s.phase !== 'sheriffVote') return { state: s0, error: '現在不是投票時間。' }
-      if (!me.alive || !me.canVote) return { state: s0, error: '你沒有投票權。' }
+      if (!me.alive || !me.canVote || me.silenced) return { state: s0, error: '你沒有投票權。' }
       if (intent.target !== 'skip') {
         const target = seatById(s, intent.target)
         if (!target?.alive) return { state: s0, error: '該玩家無法被投票。' }
@@ -879,6 +952,9 @@ export function handleIntent(
       if (done) return { state: s0, error: '你已經行動過了。' }
       const t = intent.target ? seatById(s, intent.target) : undefined
       const t2 = intent.target2 ? seatById(s, intent.target2) : undefined
+      if (step.role && !['wolves'].includes(step.key) && me.role !== step.role) {
+        return { state: s0, error: '現在不是你的行動回合。' }
+      }
 
       switch (step.key) {
         case 'guard': {
@@ -970,10 +1046,61 @@ export function handleIntent(
           note(me, `查驗結果：昨天被放逐的 ${target.name} 是${isWolfRole(target.role) ? '狼人' : '好人'}。`)
           break
         }
+        default: {
+          const mechanic = roleMechanic(me.role)
+          if (mechanic === 'none') return { state: s0, error: '這個角色沒有夜間行動。' }
+          if (intent.skip) {
+            note(me, '你選擇略過今晚的角色技能。')
+            break
+          }
+          if (mechanic === 'revive') {
+            if (!t || t.alive) return { state: s0, error: '請選擇一名已死亡的玩家。' }
+            t.alive = true
+            t.canVote = true
+            t.silenced = false
+            t.deathReason = null
+            t.deathDay = null
+            note(me, `你復活了 ${t.name}。`)
+            pushCast(s, `${me.name} 的技能使 ${t.name} 復活。`)
+            break
+          }
+          if (!t?.alive) return { state: s0, error: '請選擇存活的玩家。' }
+          if (['investigate', 'attack', 'silence', 'copy', 'convert'].includes(mechanic) && t.id === me.id) {
+            return { state: s0, error: '請選擇其他玩家。' }
+          }
+          if (mechanic === 'investigate') {
+            note(me, `查驗結果：${t.name} 是「${ROLES[t.role!].name}」（${ROLES[t.role!].team === 'wolf' ? '狼人' : ROLES[t.role!].team === 'third' ? '第三方' : '好人'}）。`)
+          } else if (mechanic === 'protect') {
+            n.protectedTargets.push(t.id)
+            note(me, `你守護了 ${t.name}，使其免受今晚的攻擊。`)
+          } else if (mechanic === 'attack') {
+            if (isWolfRole(me.role) && isWolfRole(t.role)) {
+              return { state: s0, error: '不能攻擊狼隊友。' }
+            }
+            n.roleKills.push(t.id)
+            note(me, `你對 ${t.name} 發動了攻擊。`)
+          } else if (mechanic === 'voteBonus') {
+            n.voteBonusTargets.push(t.id)
+            note(me, `你標記了 ${t.name}，其下一次投票將額外計一票。`)
+          } else if (mechanic === 'silence') {
+            n.silencedTargets.push(t.id)
+            note(me, `你封鎖了 ${t.name}，使其明天不能發言或投票。`)
+          } else if (mechanic === 'copy' || mechanic === 'convert') {
+            n.roleChanges.push({ actorId: me.id, targetId: t.id, mechanic })
+            note(me, mechanic === 'copy' ? `你將在今晚複製 ${t.name} 的角色。` : `你將在今晚把 ${t.name} 轉化到自己的陣營。`)
+          } else if (mechanic === 'link') {
+            if (!t2?.alive || t.id === t2.id) return { state: s0, error: '請選擇兩位不同的存活玩家。' }
+            t.loverId = t2.id
+            t2.loverId = t.id
+            note(t, `你是情侶，戀人是 ${t2.name}。`)
+            note(t2, `你是情侶，戀人是 ${t.name}。`)
+          } else {
+            return { state: s0, error: '目前無法執行這個角色技能。' }
+          }
+          break
+        }
         case 'quiet':
           break
-        default:
-          return { state: s0, error: '現在沒有需要你行動的步驟。' }
       }
 
       markActed(s, me.id, step.key)
@@ -986,7 +1113,7 @@ export function handleIntent(
 }
 
 function allVoted(s: GameState): boolean {
-  const voters = s.seats.filter((p) => p.alive && p.canVote)
+  const voters = s.seats.filter((p) => p.alive && p.canVote && !p.silenced)
   return voters.length > 0 && voters.every((p) => !!s.votes[p.id])
 }
 

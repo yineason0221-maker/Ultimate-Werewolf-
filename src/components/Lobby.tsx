@@ -1,6 +1,14 @@
-import { useMemo } from 'react'
+import { useMemo, useState } from 'react'
 import type { ClientState, GameConfig, Intent, RoleId } from '../types'
-import { ROLE_LIST, PRESETS } from '../data/roles'
+import { ROLE_LIST, ROLES, TEAM_LABEL, PRESETS } from '../data/roles'
+import {
+  DEFAULT_NIGHT_ORDER,
+  NIGHT_STEP_DEFS,
+  NIGHT_STEP_BY_KEY,
+  patchFromRuleSet,
+  RULE_SETS,
+  type NightStepKey,
+} from '../data/ruleSets'
 import { QrCode, Stepper, Toggle, useCopy } from './ui'
 
 const GROUPS = [
@@ -19,8 +27,10 @@ export function Lobby({
   isHost: boolean
 }) {
   const { copied, copy } = useCopy()
+  const [roleQuery, setRoleQuery] = useState('')
   const me = view.you
   const isAdmin = !!me?.isAdmin
+  const nightOrder = view.config.nightOrder ?? DEFAULT_NIGHT_ORDER
 
   const url = useMemo(() => {
     try {
@@ -31,7 +41,7 @@ export function Lobby({
   }, [view.code])
 
   const assigned = useMemo(
-    () => Object.values(view.config.roleCounts).reduce((a, b) => a + (b ?? 0), 0),
+    () => Object.values(view.config.roleCounts).reduce<number>((a, b) => a + (b ?? 0), 0),
     [view.config.roleCounts],
   )
   const players = view.players.length
@@ -46,10 +56,44 @@ export function Lobby({
 
   const setConfig = (patch: Partial<GameConfig>) => send({ t: 'config', config: patch })
 
+  const moveNightStep = (key: NightStepKey, offset: -1 | 1, visibleKeys: NightStepKey[]) => {
+    const visibleIndex = visibleKeys.indexOf(key)
+    const adjacentKey = visibleKeys[visibleIndex + offset]
+    if (!adjacentKey) return
+    const order = [...nightOrder]
+    const index = order.indexOf(key)
+    if (index < 0) return
+    order.splice(index, 1)
+    const adjacentIndex = order.indexOf(adjacentKey)
+    if (adjacentIndex < 0) return
+    const insertIndex = adjacentIndex + (offset > 0 ? 1 : 0)
+    order.splice(insertIndex, 0, key)
+    setConfig({ nightOrder: order })
+  }
+
+  const applyRuleSet = (id: string) => {
+    send({ t: 'config', config: patchFromRuleSet(id) })
+  }
+
   const applyPreset = (id: string) => {
     const preset = PRESETS.find((p) => p.id === id)
     if (preset) send({ t: 'config', config: { roleCounts: { ...preset.counts } } })
   }
+  const activeRuleSet = RULE_SETS.find((ruleSet) => ruleSet.id === view.config.ruleSetId)
+  const filteredRoles = useMemo(() => {
+    const query = roleQuery.trim().toLocaleLowerCase()
+    if (!query) return ROLE_LIST
+    return ROLE_LIST.filter((role) =>
+      [role.name, role.skill, role.note].some((text) => text.toLocaleLowerCase().includes(query)),
+    )
+  }, [roleQuery])
+  const orderedNightSteps = nightOrder
+    .map((key) => NIGHT_STEP_DEFS.find((step) => step.key === key))
+    .filter(
+      (step): step is NonNullable<typeof step> =>
+        step !== undefined &&
+        (step.key === 'wolves' ? hasWolf : !step.role || (view.config.roleCounts[step.role] ?? 0) > 0),
+    )
 
   return (
     <div className="lobby">
@@ -60,7 +104,7 @@ export function Lobby({
               <p className="eyebrow">ROOM CODE</p>
               <div className="room-code">{view.code}</div>
               <p className="muted">
-                {players} 位玩家已入座 · 玩家人數不限
+                {players} 位玩家已入座 · 未設房間人數上限（受伺服器方案限制）
               </p>
             </div>
             <QrCode text={url} size={150} />
@@ -109,7 +153,7 @@ export function Lobby({
             {GROUPS.map((g) => (
               <div key={g.team} className={`summary-row team-${g.team}`}>
                 <span>{g.label}</span>
-                <span>{ROLE_LIST.filter((r) => r.team === g.team).reduce((a, r) => a + (view.config.roleCounts[r.id] ?? 0), 0)} 位</span>
+                <span>{ROLE_LIST.filter((r) => r.team === g.team).reduce<number>((a, r) => a + (view.config.roleCounts[r.id] ?? 0), 0)} 位</span>
               </div>
             ))}
             <div className="summary-row">
@@ -137,16 +181,103 @@ export function Lobby({
               onClick={() => applyPreset(p.id)}
             >
               <b>{p.name}</b>
-              <span>{Object.values(p.counts).reduce((a, b) => a + (b ?? 0), 0)} 人</span>
+              <span>{Object.values(p.counts).reduce<number>((a, b) => a + (b ?? 0), 0)} 人</span>
             </button>
           ))}
         </div>
+
+        <label className="rule-set-field">
+          <span className="config-label">規則版本</span>
+          <select
+            value={activeRuleSet?.id ?? 'custom'}
+            disabled={!isAdmin}
+            onChange={(e) => applyRuleSet(e.target.value)}
+          >
+            {RULE_SETS.map((ruleSet) => (
+              <option key={ruleSet.id} value={ruleSet.id}>
+                {ruleSet.name}
+              </option>
+            ))}
+          </select>
+          <span className="tiny muted">
+            {activeRuleSet?.desc ?? '自訂角色組合與規則。更改角色或規則開關後會切換為自訂。'}
+          </span>
+        </label>
+
+        <section className="night-order-config">
+          <p className="config-label">夜晚行動順序</p>
+          <p className="tiny muted">
+            預設先第三方、再好人、最後狼人行動；常見角色依守衛 → 狼人 → 女巫 → 預言家排列。未配置的角色會自動略過，可用箭頭自訂。
+          </p>
+          <ol className="night-order-list">
+            {orderedNightSteps.map((step, index) => {
+              const team = step.team ?? (step.role ? ROLES[step.role]?.team : undefined)
+              return (
+                <li key={step.key} className="night-order-row">
+                  <span className="night-order-index">{index + 1}</span>
+                  <span className={`team-badge team-${team ?? 'good'}`}>
+                    {team ? TEAM_LABEL[team] : '特殊'}
+                  </span>
+                  <span className="night-order-name">
+                    {step.label}
+                    {step.firstNightOnly && <small>首夜</small>}
+                  </span>
+                  <div className="night-order-controls">
+                    <button
+                      type="button"
+                      className="icon-btn"
+                      aria-label={`將${step.label}提前`}
+                      title="提前"
+                      disabled={!isAdmin || index === 0}
+                      onClick={() =>
+                        moveNightStep(
+                          step.key,
+                          -1,
+                          orderedNightSteps.map((item) => item.key),
+                        )
+                      }
+                    >
+                      ↑
+                    </button>
+                    <button
+                      type="button"
+                      className="icon-btn"
+                      aria-label={`將${step.label}延後`}
+                      title="延後"
+                      disabled={!isAdmin || index === orderedNightSteps.length - 1}
+                      onClick={() =>
+                        moveNightStep(
+                          step.key,
+                          1,
+                          orderedNightSteps.map((item) => item.key),
+                        )
+                      }
+                    >
+                      ↓
+                    </button>
+                  </div>
+                </li>
+              )
+            })}
+          </ol>
+        </section>
+
+        <label className="role-search-field">
+          <span className="config-label">搜尋 {ROLE_LIST.length} 個可遊玩角色</span>
+          <input
+            type="search"
+            value={roleQuery}
+            onChange={(e) => setRoleQuery(e.target.value)}
+            placeholder="輸入角色名稱或技能…"
+            disabled={!isAdmin}
+          />
+        </label>
 
         <div className="role-config">
           {GROUPS.map((g) => (
             <div key={g.team} className="role-group">
               <p className={`role-group-title team-${g.team}`}>{g.label}</p>
-              {ROLE_LIST.filter((r) => r.team === g.team).map((r) => {
+              {filteredRoles.filter((r) => r.team === g.team).map((r) => {
                 const count = view.config.roleCounts[r.id] ?? 0
                 return (
                   <div key={r.id} className={`role-row ${count > 0 ? 'picked' : ''}`}>
@@ -164,6 +295,7 @@ export function Lobby({
               })}
             </div>
           ))}
+          {!filteredRoles.length && <p className="empty small">找不到符合條件的可遊玩角色。</p>}
         </div>
 
         <p className="config-label">時間設定（秒）</p>

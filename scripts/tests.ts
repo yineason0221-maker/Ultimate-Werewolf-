@@ -1,4 +1,7 @@
-import { addSeat, advance, handleIntent, newLobby, startGame } from '../src/game/engine'
+import { addSeat, advance, handleIntent, newLobby, startGame, updateConfig } from '../src/game/engine'
+import { patchFromRuleSet } from '../src/data/ruleSets'
+import { CODEX } from '../src/data/codex'
+import { codexRoleId, isWolfRole, ROLE_LIST, ROLES, roleMechanic } from '../src/data/roles'
 import type { GameState, NightState, RoleId, Intent } from '../src/types'
 
 function setup(roles: RoleId[], opts: { sheriff?: boolean } = {}): GameState {
@@ -22,6 +25,196 @@ function assert(c: boolean, msg: string) {
   if (!c) throw new Error('FAIL: ' + msg)
   console.log('  ok -', msg)
 }
+
+// 0. 房主切換規則版本與自訂設定
+{
+  console.log('0. 規則版本設定')
+  const lobby = newLobby('RULE1', 'Host')
+  const family = updateConfig(lobby, patchFromRuleSet('tw-family'))
+  assert(family.config.ruleSetId === 'tw-family', '套用台灣家規版本')
+  assert(family.config.nightOrder.indexOf('seer') < family.config.nightOrder.indexOf('witch'), '套用家規夜間順序')
+
+  const custom = updateConfig(family, { roleCounts: { wolf: 2, seer: 1 } })
+  assert(custom.config.ruleSetId === 'custom', '手動更改角色後標示為自訂')
+  const timed = updateConfig(family, { discussSeconds: 240 })
+  assert(timed.config.ruleSetId === 'tw-family', '只調整時間時保留規則版本')
+
+  const defaultOrder = patchFromRuleSet('classic').nightOrder!
+  const thirdStep = ROLE_LIST.find((role) => role.id.startsWith('codex') && role.team === 'third')!
+  const goodStep = ROLE_LIST.find((role) => role.id.startsWith('codex') && role.team === 'good')!
+  const wolfStep = ROLE_LIST.find((role) => role.id.startsWith('codex') && role.team === 'wolf')!
+  assert(defaultOrder.indexOf(thirdStep.id) < defaultOrder.indexOf('guard'), '預設先安排第三方行動')
+  assert(defaultOrder.indexOf('guard') < defaultOrder.indexOf(goodStep.id), '預設好人角色接續行動')
+  assert(defaultOrder.indexOf('wolfBeauty') < defaultOrder.indexOf(wolfStep.id), '預設狼人特殊行動在狼隊後')
+}
+
+// 0b. 自訂夜晚順序並支援 133 位玩家入座
+{
+  console.log('0b. 夜晚順序與大型房間')
+  let lobby = newLobby('ORDER1', 'Host')
+  for (let i = 1; i < 5; i++) lobby = addSeat(lobby, `Order${i}`).state
+  const roleCounts: Partial<Record<RoleId, number>> = {
+    wolf: 1,
+    guard: 1,
+    seer: 1,
+    witch: 1,
+    villager: 1,
+  }
+  lobby = updateConfig(lobby, {
+    ...patchFromRuleSet('tw-family'),
+    roleCounts,
+    nightOrder: ['guard', 'wolves', 'seer', 'witch'],
+  })
+  const start = startGame(lobby)
+  if (start.error) throw new Error(start.error)
+  const night = advance(start.state)
+  assert(
+    night.night?.steps.map((step) => step.key).join(',') === 'guard,wolves,seer,witch',
+    '遊戲夜間依房主設定順序點名',
+  )
+
+  let largeLobby = newLobby('MASS1', 'P0')
+  for (let i = 1; i < 133; i++) largeLobby = addSeat(largeLobby, `P${i}`).state
+  largeLobby = updateConfig(largeLobby, { roleCounts: { wolf: 1, seer: 1, villager: 1 } })
+  const largeGame = startGame(largeLobby)
+  assert(!largeGame.error && largeGame.state.seats.length === 133, '不設 12 人上限，133 位玩家可開局')
+}
+
+// 0c. 角色圖鑑全數可配置，新增角色都有夜間行動步驟
+{
+  console.log('0c. 133 個角色可玩')
+  assert(ROLE_LIST.length === 133 && ROLE_LIST.length === CODEX.length, '133 筆圖鑑角色全部可玩')
+  assert(
+    CODEX.every((entry) => {
+      const id = codexRoleId(entry.num)
+      return !!id && ROLES[id]?.id === id
+    }),
+    '每筆圖鑑資料都對應到可玩角色（包含不同譯名）',
+  )
+  let allPlayable = true
+  for (const [index, role] of ROLE_LIST.entries()) {
+    let lobby = newLobby(`ROLE${index}`, `Host${index}`)
+    for (let player = 1; player < 4; player++) {
+      lobby = addSeat(lobby, `P${index}-${player}`).state
+    }
+    const counts: Partial<Record<RoleId, number>> = { [role.id]: 1 }
+    if (!isWolfRole(role.id)) counts.wolf = 1
+    const assigned = Object.values(counts).reduce<number>((sum, count) => sum + (count ?? 0), 0)
+    counts.villager = (counts.villager ?? 0) + Math.max(0, 4 - assigned)
+    lobby = updateConfig(lobby, { roleCounts: counts, autoAdvance: false })
+    const started = startGame(lobby)
+    if (started.error || !started.state.seats.some((player) => player.role === role.id)) {
+      allPlayable = false
+      break
+    }
+    if (role.id.startsWith('codex')) {
+      const night = advance(started.state)
+      if (!night.night?.steps.some((step) => step.key === role.id && step.role === role.id)) {
+        allPlayable = false
+        break
+      }
+    }
+  }
+  assert(allPlayable, '133 個角色皆可配置，新增角色具備夜間技能步驟')
+}
+
+// 0d. 驗證通用家規技能都能執行
+{
+  console.log('0d. 通用角色技能')
+  const mechanics = [
+    'investigate',
+    'protect',
+    'attack',
+    'voteBonus',
+    'silence',
+    'copy',
+    'convert',
+    'link',
+    'revive',
+  ] as const
+  for (const mechanic of mechanics) {
+    const role = ROLE_LIST.find((candidate) => candidate.id.startsWith('codex') && roleMechanic(candidate.id) === mechanic)
+    if (!role) throw new Error(`缺少家規技能：${mechanic}`)
+    let s = setup([role.id, 'wolf', 'villager', 'villager'])
+    s = { ...s, config: { ...s.config, autoAdvance: false } }
+    s = advance(s)
+    while (s.phase === 'night' && s.night?.steps[s.night.index]?.key !== role.id) s = advance(s)
+    if (s.phase !== 'night' || s.night?.steps[s.night.index]?.key !== role.id) {
+      throw new Error(`找不到技能行動步驟：${mechanic}`)
+    }
+    const actor = s.seats.find((player) => player.role === role.id && player.alive)!
+    const target = s.seats.find(
+      (player) =>
+        player.alive &&
+        player.id !== actor.id &&
+        (!['attack', 'protect'].includes(mechanic) || !isWolfRole(player.role)),
+    )!
+    if (mechanic === 'revive') {
+      target.alive = false
+      target.deathReason = 'wolf'
+    }
+    const second = s.seats.find((player) => player.alive && player.id !== actor.id && player.id !== target.id)
+    const intent: Intent = {
+      t: 'night',
+      target: target.id,
+      ...(mechanic === 'link' && second ? { target2: second.id } : {}),
+    }
+    const result = handleIntent(s, actor.id, intent)
+    if (result.error) throw new Error(`${mechanic} 行動失敗：${result.error}`)
+    const n = result.state.night!
+    const effectApplied =
+      mechanic === 'investigate'
+        ? result.state.seats.find((player) => player.id === actor.id)!.privateLog.length > 0
+        : mechanic === 'protect'
+          ? n.protectedTargets.includes(target.id)
+          : mechanic === 'attack'
+            ? n.roleKills.includes(target.id)
+            : mechanic === 'voteBonus'
+              ? n.voteBonusTargets.includes(target.id)
+              : mechanic === 'silence'
+                ? n.silencedTargets.includes(target.id)
+                : mechanic === 'copy' || mechanic === 'convert'
+                  ? n.roleChanges.some((change) => change.mechanic === mechanic)
+                  : mechanic === 'link'
+                    ? !!second && result.state.seats.find((player) => player.id === target.id)?.loverId === second.id
+                    : result.state.seats.find((player) => player.id === target.id)?.alive === true
+    if (!effectApplied) throw new Error(`${mechanic} 技能沒有套用效果`)
+
+    if (mechanic === 'protect') {
+      const wolf = result.state.seats.find((player) => player.alive && isWolfRole(player.role))!
+      result.state.night!.wolfPicks[wolf.id] = target.id
+    }
+    let resolved = result.state
+    let advances = 0
+    while (resolved.phase === 'night' && advances++ < 200) resolved = advance(resolved)
+    if (advances >= 200) throw new Error(`${mechanic} 夜晚無法結算`)
+    const resolvedActor = resolved.seats.find((player) => player.id === actor.id)!
+    const resolvedTarget = resolved.seats.find((player) => player.id === target.id)!
+    if (mechanic === 'protect' && !resolvedTarget.alive) throw new Error('守護沒有阻止狼刀')
+    if (mechanic === 'attack' && resolvedTarget.alive) throw new Error('攻擊沒有造成死亡')
+    if (mechanic === 'silence' && !resolvedTarget.silenced) throw new Error('禁言效果沒有生效')
+    if (mechanic === 'copy' && resolvedActor.role !== target.role) throw new Error('複製沒有改變角色')
+    if (mechanic === 'convert') {
+      const expectedRole = ROLES[actor.role!].team === 'wolf' ? 'wolf' : ROLES[actor.role!].team === 'third' ? 'fox' : 'villager'
+      if (resolvedTarget.role !== expectedRole) throw new Error('轉化沒有改變陣營')
+    }
+    if (mechanic === 'revive' && !resolvedTarget.alive) throw new Error('復活沒有恢復存活狀態')
+  }
+  assert(true, '查驗、守護、攻擊、投票、禁言、複製、轉化、連結與復活均可執行')
+}
+
+// 0e. 第三方最後存活時獲勝
+{
+  console.log('0e. 第三方勝利')
+  let s = setup(['codex82', 'codex83', 'wolf', 'villager'])
+  s.seats.forEach((player) => {
+    player.alive = player.role === 'codex82' || player.role === 'codex83'
+  })
+  s = { ...s, phase: 'voteResult', day: 2 }
+  s = advance(s)
+  assert(s.phase === 'gameOver' && s.winner === 'third', '狼人與好人退場後第三方獲勝')
+}
+
 function voteAll(s: GameState, targetName: string): GameState {
   s = { ...s, phase: 'vote', day: 1, deadline: Date.now() + 60000, votes: {}, voteSummary: null }
   const target = seat(s, targetName).id
@@ -48,6 +241,11 @@ function fakeNight(s: GameState, extra: Partial<NightState>): GameState {
     cupidB: null,
     graveTarget: null,
     extraDeaths: [],
+    protectedTargets: [],
+    voteBonusTargets: [],
+    silencedTargets: [],
+    roleKills: [],
+    roleChanges: [],
     acted: {},
     ...extra,
   }

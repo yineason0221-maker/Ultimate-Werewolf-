@@ -1,11 +1,9 @@
 import { useMemo, useState } from 'react'
 import { CODEX, CATEGORY_LABEL, type CodexEntry } from '../data/codex'
-import { ROLE_LIST, TEAM_LABEL, type RoleDef } from '../data/roles'
+import { codexRoleId, ROLE_LIST, ROLES, TEAM_LABEL } from '../data/roles'
 import { Modal, TeamBadge } from './ui'
 import type { Theme } from '../hooks'
 import { ThemeButton } from './Landing'
-
-const PLAYABLE = new Map<string, RoleDef>(ROLE_LIST.map((r) => [r.name, r]))
 
 const CATS = [
   ['all', '全部'],
@@ -34,7 +32,8 @@ export function Codex({ onBack, theme, onToggleTheme }: { onBack: () => void; th
     })
   }, [query, cat])
 
-  const selectedRole = selected ? PLAYABLE.get(selected.name) : undefined
+  const selectedRoleId = selected ? codexRoleId(selected.num) : undefined
+  const selectedRole = selectedRoleId ? ROLES[selectedRoleId] : undefined
 
   return (
     <div className="codex">
@@ -52,7 +51,7 @@ export function Codex({ onBack, theme, onToggleTheme }: { onBack: () => void; th
       <div className="codex-intro">
         <p>
           收錄角色清單中的 <b>{CODEX.length}</b> 個角色與職位。技能與注意事項依原始清單整理。
-          目前有 <b>{ROLE_LIST.length}</b> 個角色已實裝完整可遊玩規則，會在卡片上標示「可遊玩」。
+          全部 <b>{ROLE_LIST.length}</b> 個角色皆可配置與遊玩；沒有一致公開版本的角色採用本遊戲家規，會在詳細資料中註明。
         </p>
       </div>
 
@@ -81,7 +80,8 @@ export function Codex({ onBack, theme, onToggleTheme }: { onBack: () => void; th
 
       <div className="codex-grid">
         {list.map((entry) => {
-          const role = PLAYABLE.get(entry.name)
+          const roleId = codexRoleId(entry.num)
+          const role = roleId ? ROLES[roleId] : undefined
           return (
             <button key={entry.id} className="codex-card" onClick={() => setSelected(entry)}>
               <div className="codex-card-top">
@@ -103,7 +103,11 @@ export function Codex({ onBack, theme, onToggleTheme }: { onBack: () => void; th
           <div className="codex-detail">
             <div className="detail-badges">
               <TeamBadge team={selected.team} />
-              {selectedRole && <span className="playable-tag">可遊玩・完整規則</span>}
+              {selectedRole && (
+                <span className="playable-tag">
+                  可遊玩・{selectedRole.mechanic ? '本遊戲家規' : '既有規則'}
+                </span>
+              )}
               {!selectedRole && <span className="muted-tag">圖鑑資料</span>}
             </div>
 
@@ -123,7 +127,7 @@ export function Codex({ onBack, theme, onToggleTheme }: { onBack: () => void; th
                   <p>{selectedRole.win}</p>
                 </section>
                 <section>
-                  <h4>完整規則（本遊戲採用）</h4>
+                  <h4>{selectedRole.mechanic ? '自動化家規' : '完整規則（本遊戲採用）'}</h4>
                   <p>{selectedRole.detailed}</p>
                 </section>
                 <div className="detail-meta">
@@ -133,7 +137,7 @@ export function Codex({ onBack, theme, onToggleTheme }: { onBack: () => void; th
               </>
             ) : (
               <p className="muted">
-                這個角色目前收錄在圖鑑中作為參考資料，尚未實裝於可遊玩的角色清單。可遊玩角色請見標示「可遊玩」的卡片。
+                這個項目目前沒有可用的角色資料。
               </p>
             )}
           </div>

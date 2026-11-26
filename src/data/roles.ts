@@ -1,4 +1,17 @@
 import type { RoleId, Team } from '../types.ts'
+import { CODEX } from './codex.ts'
+
+export type RoleMechanic =
+  | 'none'
+  | 'investigate'
+  | 'protect'
+  | 'attack'
+  | 'voteBonus'
+  | 'silence'
+  | 'copy'
+  | 'convert'
+  | 'link'
+  | 'revive'
 
 export interface RoleDef {
   id: RoleId
@@ -10,9 +23,10 @@ export interface RoleDef {
   note: string
   win: string
   detailed: string
+  mechanic?: RoleMechanic
 }
 
-export const ROLES: Record<RoleId, RoleDef> = {
+const CORE_ROLES: Record<Exclude<RoleId, `codex${number}`>, RoleDef> = {
   villager: {
     id: 'villager',
     name: '平民',
@@ -243,7 +257,218 @@ export const ROLES: Record<RoleId, RoleDef> = {
   },
 }
 
+const CODEX_CORE_IDS: Partial<Record<number, Exclude<RoleId, `codex${number}`>>> = {
+  1: 'villager',
+  2: 'seer',
+  3: 'witch',
+  4: 'hunter',
+  5: 'guard',
+  6: 'idiot',
+  7: 'knight',
+  8: 'elder',
+  9: 'gravekeeper',
+  10: 'bearTamer',
+  11: 'raven',
+  51: 'wolf',
+  52: 'wolfKing',
+  53: 'whiteWolfKing',
+  55: 'hiddenWolf',
+  56: 'wolfBeauty',
+  81: 'fox',
+  85: 'joker',
+  101: 'cupid',
+}
+
+const CODEX_MECHANICS: Partial<Record<number, RoleMechanic>> = {
+  12: 'protect',
+  13: 'investigate',
+  14: 'voteBonus',
+  15: 'investigate',
+  16: 'copy',
+  17: 'protect',
+  18: 'attack',
+  19: 'attack',
+  20: 'investigate',
+  21: 'investigate',
+  22: 'investigate',
+  23: 'investigate',
+  24: 'voteBonus',
+  25: 'voteBonus',
+  26: 'attack',
+  27: 'revive',
+  28: 'revive',
+  29: 'investigate',
+  30: 'investigate',
+  31: 'protect',
+  32: 'investigate',
+  33: 'protect',
+  34: 'attack',
+  35: 'investigate',
+  36: 'protect',
+  37: 'protect',
+  38: 'copy',
+  39: 'copy',
+  40: 'copy',
+  41: 'protect',
+  42: 'protect',
+  43: 'investigate',
+  44: 'protect',
+  45: 'protect',
+  46: 'silence',
+  47: 'silence',
+  48: 'investigate',
+  49: 'silence',
+  50: 'protect',
+  54: 'attack',
+  57: 'attack',
+  58: 'investigate',
+  59: 'protect',
+  60: 'copy',
+  61: 'silence',
+  62: 'investigate',
+  63: 'attack',
+  64: 'attack',
+  65: 'investigate',
+  66: 'copy',
+  67: 'investigate',
+  68: 'attack',
+  69: 'investigate',
+  70: 'convert',
+  71: 'protect',
+  72: 'silence',
+  73: 'investigate',
+  74: 'protect',
+  75: 'investigate',
+  76: 'silence',
+  77: 'voteBonus',
+  78: 'silence',
+  79: 'silence',
+  80: 'attack',
+  82: 'silence',
+  83: 'attack',
+  84: 'silence',
+  86: 'attack',
+  87: 'attack',
+  88: 'attack',
+  89: 'attack',
+  90: 'attack',
+  91: 'protect',
+  92: 'voteBonus',
+  93: 'protect',
+  94: 'revive',
+  95: 'attack',
+  96: 'voteBonus',
+  97: 'investigate',
+  98: 'investigate',
+  99: 'copy',
+  100: 'attack',
+  102: 'link',
+  103: 'copy',
+  104: 'convert',
+  105: 'convert',
+  106: 'convert',
+  107: 'convert',
+  108: 'convert',
+  109: 'convert',
+  110: 'copy',
+  111: 'convert',
+  112: 'copy',
+  113: 'investigate',
+  114: 'link',
+  115: 'copy',
+  116: 'link',
+  117: 'attack',
+  118: 'protect',
+  119: 'silence',
+  120: 'silence',
+  121: 'copy',
+  122: 'copy',
+  123: 'investigate',
+  124: 'voteBonus',
+  125: 'voteBonus',
+  126: 'voteBonus',
+  127: 'voteBonus',
+  128: 'voteBonus',
+  129: 'protect',
+  130: 'investigate',
+  131: 'voteBonus',
+  132: 'attack',
+  133: 'protect',
+}
+
+function codexTeam(num: number): Team {
+  if (num >= 51 && num <= 80) return 'wolf'
+  if ((num >= 81 && num <= 100) || num === 101 || num === 102) return 'third'
+  if (num === 108) return 'wolf'
+  return 'good'
+}
+
+const genericMechanicLabel: Record<RoleMechanic, string> = {
+  none: '基礎陣營能力',
+  investigate: '夜間查驗',
+  protect: '夜間守護',
+  attack: '夜間攻擊',
+  voteBonus: '額外票數',
+  silence: '禁言與禁票',
+  copy: '複製身分',
+  convert: '陣營轉化',
+  link: '建立連結',
+  revive: '復活玩家',
+}
+
+const generatedRoles: Record<string, RoleDef> = Object.fromEntries(
+  CODEX.filter((entry) => !CODEX_CORE_IDS[entry.num]).map((entry) => {
+    const id = `codex${entry.num}` as RoleId
+    const team = codexTeam(entry.num)
+    const mechanic = CODEX_MECHANICS[entry.num] ?? (team === 'wolf' ? 'attack' : 'investigate')
+    return [
+      id,
+      {
+        id,
+        name: entry.name,
+        team,
+        night: true,
+        tagline: entry.skill,
+        skill: entry.skill,
+        note: entry.note,
+        win:
+          team === 'wolf'
+            ? '狼人數量達到或超過其他存活玩家。'
+            : team === 'third'
+              ? '在狼人與好人都無法繼續獲勝時，第三方存活者獲勝。'
+              : '好人陣營消滅所有狼人。',
+        detailed: `本遊戲家規：${entry.skill}。自動化採用「${genericMechanicLabel[mechanic]}」效果；此角色沒有一致的通用版本，房主可在規則版本中選擇本遊戲家規。注意事項：${entry.note}。`,
+        mechanic,
+      },
+    ]
+  }),
+)
+
+export const ROLES = {
+  ...CORE_ROLES,
+  ...generatedRoles,
+} as Record<RoleId, RoleDef>
+
 export const ROLE_LIST: RoleDef[] = Object.values(ROLES)
+
+export function codexRoleId(num: number): RoleId | undefined {
+  if (CODEX_CORE_IDS[num]) return CODEX_CORE_IDS[num]
+  return CODEX.some((entry) => entry.num === num) ? (`codex${num}` as RoleId) : undefined
+}
+
+export function roleMechanic(role: RoleId | null | undefined): RoleMechanic {
+  if (!role) return 'none'
+  if (ROLES[role]?.mechanic) return ROLES[role].mechanic!
+  const core: Partial<Record<RoleId, RoleMechanic>> = {
+    seer: 'investigate',
+    guard: 'protect',
+    raven: 'voteBonus',
+    gravekeeper: 'investigate',
+    cupid: 'link',
+    wolfBeauty: 'silence',
+  }
+  return core[role] ?? 'none'
+}
 
 export const TEAM_LABEL: Record<Team, string> = {
   good: '好人陣營',

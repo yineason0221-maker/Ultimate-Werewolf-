@@ -84,6 +84,16 @@ create policy game_views_select_self on public.game_views
     )
   );
 
+-- 新專案不會自動把 public 表授權給 service_role / authenticated。
+grant usage on schema public to anon, authenticated, service_role;
+grant all on table public.rooms to service_role;
+grant all on table public.players to service_role;
+grant all on table public.games to service_role;
+grant all on table public.game_views to service_role;
+grant select on table public.rooms to authenticated;
+grant select on table public.players to authenticated;
+grant select on table public.game_views to authenticated;
+
 -- games：刻意不建立任何政策 → 前端（anon / authenticated）完全無法讀寫，
 -- 只有 Edge Function 的 service_role 能存取。
 

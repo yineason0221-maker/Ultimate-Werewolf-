@@ -20,6 +20,7 @@ export type RoleId =
   | 'cupid'
   | 'joker'
   | 'fox'
+  | `codex${number}`
 
 export type Phase =
   | 'lobby'
@@ -43,6 +44,7 @@ export type DeathReason =
   | 'seer'
   | 'explode'
   | 'charm'
+  | 'roleSkill'
 
 export interface GameConfig {
   roleCounts: Partial<Record<RoleId, number>>
@@ -56,6 +58,12 @@ export interface GameConfig {
   witchSelfSave: boolean
   autoAdvance: boolean
   revealDeathRole: boolean
+  /** 規則版本 id（classic / beginner / tw-family / advanced / third / custom） */
+  ruleSetId: string
+  /** 夜晚點名順序；場上沒有該角色時會自動跳過 */
+  nightOrder: string[]
+  /** 經典規則：守衛與解藥同時落在同一人身上時該人仍死亡 */
+  sameGuardHealKills: boolean
 }
 
 export interface LogEntry {
@@ -78,6 +86,7 @@ export interface Seat {
   extraLives: number
   loverId: string | null
   charmed: boolean
+  silenced: boolean
   deathReason: DeathReason | null
   deathDay: number | null
   privateLog: LogEntry[]
@@ -100,6 +109,11 @@ export interface NightState {
   cupidB: string | null
   graveTarget: string | null
   extraDeaths: string[]
+  protectedTargets: string[]
+  voteBonusTargets: string[]
+  silencedTargets: string[]
+  roleKills: string[]
+  roleChanges: { actorId: string; targetId: string; mechanic: 'copy' | 'convert' }[]
   acted: Record<string, string[]>
 }
 
@@ -142,7 +156,7 @@ export interface GameState {
   chat: ChatMsg[]
   logs: string[]
   shotQueue: string[]
-  winner: 'good' | 'wolf' | 'joker' | 'lovers' | null
+  winner: 'good' | 'wolf' | 'third' | 'joker' | 'lovers' | null
   winnerText: string
   voteSummary: VoteSummary | null
   sheriffElected: boolean

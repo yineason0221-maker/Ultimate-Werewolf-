@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState, type FormEvent } from 'react'
 import type { ClientState, Intent, PlayerView } from '../types'
-import { ROLES } from '../data/roles'
+import { ROLES, roleMechanic } from '../data/roles'
 import { phaseLabel } from '../game/engine'
 import { useNow } from '../hooks'
 import { Modal, TeamBadge } from './ui'
@@ -547,6 +547,59 @@ function NightAction({
     )
   }
 
+  const mechanic = roleMechanic(me.role)
+  if (key === me.role && mechanic !== 'none') {
+    const targetList =
+      mechanic === 'revive'
+        ? view.players.filter((p) => !p.alive)
+        : alive.filter((p) =>
+            ['investigate', 'attack', 'silence', 'copy', 'convert'].includes(mechanic)
+              ? p.id !== me.id
+              : true,
+          )
+    const mechanicLabels = {
+      investigate: ['查驗一名玩家', '查看目標的角色與陣營', '確認查驗'],
+      protect: ['守護一名玩家', '目標可免受今晚的角色攻擊', '確認守護'],
+      attack: ['攻擊一名玩家', '攻擊會在夜晚結算時生效', '確認攻擊'],
+      voteBonus: ['標記一名玩家', '目標下一次投票額外計一票', '確認標記'],
+      silence: ['封鎖一名玩家', '目標明天不能發言或投票', '確認封鎖'],
+      copy: ['複製一名玩家', '今晚結算後取得目標角色', '確認複製'],
+      convert: ['轉化一名玩家', '目標會轉入你的陣營', '確認轉化'],
+      link: ['連結兩名玩家', '任一方死亡時另一方殉情', '確認連結'],
+      revive: ['復活一名玩家', '選擇一名已死亡的玩家', '確認復活'],
+      none: ['', '', ''],
+    } as const
+    const [title, hint, submitLabel] = mechanicLabels[mechanic]
+
+    return (
+      <div className="action-box">
+        <p className="action-title">{title}</p>
+        <p className="hint-line">{hint}</p>
+        <TargetGrid players={targetList} selected={target} onSelect={setTarget} />
+        {mechanic === 'link' && (
+          <>
+            <p className="config-label">第二位玩家</p>
+            <TargetGrid
+              players={alive.filter((p) => p.id !== target)}
+              selected={target2}
+              onSelect={setTarget2}
+            />
+          </>
+        )}
+        <button
+          className="btn btn-primary"
+          disabled={!target || (mechanic === 'link' && !target2)}
+          onClick={() => send({ t: 'night', target, ...(mechanic === 'link' ? { target2 } : {}) })}
+        >
+          {submitLabel}
+        </button>
+        <button className="btn btn-ghost" onClick={() => send({ t: 'night', skip: true })}>
+          今晚略過
+        </button>
+      </div>
+    )
+  }
+
   return (
     <div className="action-box idle">
       <p className="action-title">請閉眼等待</p>
@@ -805,6 +858,8 @@ function OverStage({ view, send }: { view: ClientState; send: Send }) {
       ? '好人陣營勝利'
       : view.winner === 'wolf'
         ? '狼人陣營勝利'
+        : view.winner === 'third'
+          ? '第三方陣營勝利'
         : view.winner === 'joker'
           ? '小丑勝利'
           : view.winner === 'lovers'
