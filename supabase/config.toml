@@ -1,0 +1,5 @@
+project_id = "ultimate-werewolf"
+
+[functions.game]
+# 前端一律帶匿名使用者的 JWT；Function 內再用 getUser() 驗證並取得 auth.uid
+verify_jwt = true
