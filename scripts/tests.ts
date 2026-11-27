@@ -409,6 +409,58 @@ function fakeNight(s: GameState, extra: Partial<NightState>): GameState {
   assert(!isAlive(s, wolf.name), '狼人被帶走')
 }
 
+// C2. 獵人夜間被狼人殺死，天亮宣布死訊後仍可開槍
+{
+  console.log('C2. 獵人夜間死亡開槍')
+  let s = setup(['hunter', 'wolf', 'villager', 'villager', 'seer'])
+  const hunter = byRole(s, 'hunter')
+  const victim = byRole(s, 'villager')
+  s = fakeNight(s, { wolfTarget: hunter.id })
+  s = advance(s)
+  assert(s.phase === 'dawn' && !s.seats.find((p) => p.id === hunter.id)!.alive, '夜間死亡後進入天亮')
+  s = advance(s)
+  assert(s.phase === 'shot' && s.shotQueue[0] === hunter.id, '天亮後先處理獵人開槍')
+  const res = handleIntent(s, hunter.id, { t: 'shoot', target: victim.id })
+  assert(!res.error, '天亮時開槍成功')
+  s = res.state
+  assert(!s.seats.find((p) => p.id === victim.id)!.alive, '獵人帶走一名玩家')
+  assert(s.phase === 'discussion', '開槍後回到白天討論，而不是直接天黑')
+}
+
+// C3. 多狼人必須在狼人頻道達成共識；可改選，平票則空刀
+{
+  console.log('C3. 狼人夜間表決')
+  let s = setup(['wolf', 'wolf', 'villager', 'villager', 'seer'])
+  const wolves = s.seats.filter((p) => p.role === 'wolf')
+  const targetA = s.seats.find((p) => p.role === 'villager')!
+  const targetB = s.seats.find((p) => p.role === 'seer')!
+  s = fakeNight(s, { steps: [{ key: 'wolves', label: '狼人（狩獵）', team: 'wolf' }] })
+
+  let res = handleIntent(s, wolves[0].id, { t: 'night', target: targetA.id })
+  assert(!res.error, '第一隻狼人選定目標')
+  s = res.state
+  res = handleIntent(s, wolves[1].id, { t: 'night', target: targetB.id })
+  assert(!res.error, '第二隻狼人可選不同目標')
+  s = res.state
+  assert(s.phase === 'night', '兩狼目標不同時不會自動結束獵殺')
+
+  res = handleIntent(s, wolves[1].id, { t: 'night', target: targetA.id })
+  assert(!res.error, '狼人可以在同一晚更改目標')
+  s = res.state
+  assert(s.phase === 'dawn' && s.lastNightDeaths.includes(targetA.id), '全體狼人選同一人後自動結算並擊殺')
+  assert(s.seats.find((p) => p.id === targetB.id)!.alive, '未被狼隊選中的玩家存活')
+
+  let tie = setup(['wolf', 'wolf', 'villager', 'villager', 'seer'])
+  const tieWolves = tie.seats.filter((p) => p.role === 'wolf')
+  const a = tie.seats.find((p) => p.role === 'villager')!
+  const b = tie.seats.find((p) => p.role === 'seer')!
+  tie = fakeNight(tie, { steps: [{ key: 'wolves', label: '狼人（狩獵）', team: 'wolf' }] })
+  tie = handleIntent(tie, tieWolves[0].id, { t: 'night', target: a.id }).state
+  tie = handleIntent(tie, tieWolves[1].id, { t: 'night', target: b.id }).state
+  tie = advance(tie)
+  assert(tie.phase === 'dawn' && tie.lastNightDeaths.length === 0, '時間到仍無共識、票數相同時今晚空刀')
+}
+
 // D. 白狼王自爆
 {
   console.log('D. 白狼王自爆')

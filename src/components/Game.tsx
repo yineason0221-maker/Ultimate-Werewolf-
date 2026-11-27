@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useRef, useState, type FormEvent } from 'react'
 import type { ClientState, Intent, PlayerView } from '../types'
 import { ROLES, roleMechanic } from '../data/roles'
-import { publicIdentityOf } from '../data/roleArt'
+import { chatIdentityOf } from '../data/roleArt'
 import { phaseLabel } from '../game/engine'
 import { useNow } from '../hooks'
 import { Modal, TeamBadge } from './ui'
@@ -135,6 +135,9 @@ function ChatPanel({ view, send }: { view: ClientState; send: Send }) {
   const [text, setText] = useState('')
   const endRef = useRef<HTMLDivElement>(null)
   const byId = useMemo(() => new Map(view.players.map((p) => [p.id, p])), [view.players])
+  // 自己的角色只有在全體翻牌（遊戲結束）或房規公開死者身分時才算公開。
+  const ownRolePublic =
+    view.phase === 'gameOver' || (view.config.revealDeathRole && !!me && !me.alive)
 
   useEffect(() => {
     endRef.current?.scrollIntoView({ block: 'nearest' })
@@ -157,7 +160,10 @@ function ChatPanel({ view, send }: { view: ClientState; send: Send }) {
       <div className="chat-list">
         {messages.length === 0 && <p className="empty small">還沒有訊息。</p>}
         {messages.map((m) => {
-          const identity = publicIdentityOf(byId.get(m.from))
+          const identity = chatIdentityOf(byId.get(m.from), {
+            meId: me?.id ?? null,
+            rolesRevealed: ownRolePublic,
+          })
           return (
             <div key={m.id} className={`chat-msg ${m.from === me?.id ? 'mine' : ''} ch-${m.channel}`}>
               <span className={`chat-avatar ${identity ? 'known' : ''}`}>
@@ -378,7 +384,10 @@ function NightAction({
     )
   }
 
-  if (me.actedThisStep) {
+  const isWolfStep = step.key === 'wolves' && me.team === 'wolf'
+
+  // 狼人要能持續討論與改票，所以不套用「已行動」畫面。
+  if (me.actedThisStep && !isWolfStep) {
     return (
       <div className="action-box done">
         <p className="done-mark">✓ 已送出今晚的行動</p>
@@ -415,6 +424,9 @@ function NightAction({
   }
 
   if (key === 'wolves' && me.team === 'wolf') {
+    const myPick = view.wolfPicks.find((p) => p.voter === me.id)?.target ?? null
+    const consensus = view.wolfPicks.length > 0 && new Set(view.wolfPicks.map((p) => p.target)).size === 1
+    const chosen = target ?? myPick
     return (
       <div className="action-box">
         <div className="wolf-head">
@@ -423,10 +435,10 @@ function NightAction({
             隊友：{view.wolfMates.map((m) => `${m.name}${m.alive ? '' : '（亡）'}`).join('、') || '無'}
           </span>
         </div>
-        <p className="action-title">選擇今晚要殺害的玩家</p>
+        <p className="action-title">{myPick ? '更改今晚要殺害的玩家' : '選擇今晚要殺害的玩家'}</p>
         <TargetGrid
           players={alive.filter((p) => !wolfIds.has(p.id))}
-          selected={target}
+          selected={chosen}
           onSelect={setTarget}
         />
         {view.wolfPicks.length > 0 && (
@@ -438,10 +450,19 @@ function NightAction({
             ))}
           </div>
         )}
-        <button className="btn btn-primary" disabled={!target} onClick={() => send({ t: 'night', target })}>
-          確認獵殺
+        <button
+          className="btn btn-primary"
+          disabled={!chosen || chosen === myPick}
+          onClick={() => chosen && send({ t: 'night', target: chosen })}
+        >
+          {myPick ? '更改獵殺目標' : '確認獵殺'}
         </button>
-        <p className="tiny muted">多數狼人選擇同一目標才會成功；票數相同則今晚空刀。</p>
+        <p className="tiny muted">
+          所有狼人都選同一人後才會自動進入下一步；時間到仍未達成共識就按多數決定，票數相同則今晚空刀。
+        </p>
+        {myPick && !consensus && (
+          <p className="tiny muted">你已選擇目標，可以在時間結束前到狼人頻道討論後更改。</p>
+        )}
       </div>
     )
   }

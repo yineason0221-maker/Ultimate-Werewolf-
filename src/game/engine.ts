@@ -105,6 +105,7 @@ export function newLobby(code: string, hostName: string): GameState {
     knightUsed: false,
     explodeUsed: false,
     revealAll: false,
+    shotFrom: null,
   }
 }
 
@@ -232,6 +233,7 @@ export function startNight(s0: GameState): GameState {
   s.day += 1
   s.votes = {}
   s.voteSummary = null
+  s.shotFrom = null
   s.night = {
     steps: buildNightSteps(s),
     index: 0,
@@ -345,6 +347,7 @@ export function startGame(s0: GameState): { state: GameState; error?: string } {
   s.lastExecuted = null
   s.knightUsed = false
   s.explodeUsed = false
+  s.shotFrom = null
   s.phase = 'reveal'
   pushCast(s, `遊戲開始！共 ${s.seats.length} 位玩家。請確認自己的角色，天黑請閉眼。`)
   pushLog(s, `遊戲開始，玩家 ${s.seats.length} 人`)
@@ -376,6 +379,12 @@ export function allActed(s: GameState): boolean {
   const step = n.steps[n.index]
   const required = requiredActors(s, step.key)
   if (!required.length) return false
+  // 狼人不是各投各的：所有存活狼人都選了同一個目標，狼隊才算表決完成。
+  if (step.key === 'wolves') {
+    const picks = required.map((id) => n.wolfPicks[id])
+    if (picks.some((pick) => !pick)) return false
+    return new Set(picks).size === 1
+  }
   const acted = n.acted[step.key] ?? []
   return required.every((id) => acted.includes(id))
 }
@@ -675,12 +684,13 @@ function afterVote(s: GameState): GameState {
     }
   }
   if (checkWin(s)) return s
-  if (s.shotQueue.length) return beginShot(s)
+  if (s.shotQueue.length) return beginShot(s, 'day')
   return startNight(s)
 }
 
-function beginShot(s: GameState): GameState {
-  if (!s.shotQueue.length) return startNight(s)
+function beginShot(s: GameState, from: NonNullable<GameState['shotFrom']> = 'day'): GameState {
+  if (!s.shotQueue.length) return afterShots(s)
+  s.shotFrom = from
   const shooter = seatById(s, s.shotQueue[0])
   s.phase = 'shot'
   s.deadline = Date.now() + s.config.shotSeconds * 1000
@@ -690,11 +700,21 @@ function beginShot(s: GameState): GameState {
 }
 
 function skipShot(s: GameState): GameState {
-  if (!s.shotQueue.length) return startNight(s)
+  if (!s.shotQueue.length) return afterShots(s)
   const shooter = seatById(s, s.shotQueue.shift()!)
   pushCast(s, `${shooter?.name ?? '玩家'} 放棄了開槍。`)
-  if (s.shotQueue.length) return beginShot(s)
+  if (s.shotQueue.length) return beginShot(s, s.shotFrom ?? 'day')
   if (checkWin(s)) return s
+  return afterShots(s)
+}
+
+/** 開槍結束後回到原本的流程：夜間死亡 → 繼續天亮行程；白天放逐 → 天黑。 */
+function afterShots(s: GameState): GameState {
+  const from = s.shotFrom
+  s.shotFrom = null
+  if (from === 'dawn') {
+    return s.config.sheriff && s.day === 1 && !s.sheriffElected ? beginSheriffVote(s) : beginDiscussion(s)
+  }
   return startNight(s)
 }
 
@@ -757,6 +777,8 @@ export function advance(s0: GameState): GameState {
     case 'night':
       return nightAdvance(s)
     case 'dawn':
+      // 夜間死亡（例如獵人）要在宣布死訊後先開槍，才進入白天的投票流程。
+      if (s.shotQueue.length) return beginShot(s, 'dawn')
       return s.config.sheriff && s.day === 1 && !s.sheriffElected ? beginSheriffVote(s) : beginDiscussion(s)
     case 'sheriffVote':
       return sheriffResult(s)
@@ -827,6 +849,7 @@ export function handleIntent(
       next.knightUsed = false
       next.explodeUsed = false
       next.revealAll = false
+      next.shotFrom = null
       next.potions = {}
       next.seats.forEach((p) => {
         p.alive = true
@@ -905,8 +928,8 @@ export function handleIntent(
       pushCast(s, `${me.name} 開槍帶走了 ${target.name}。`)
       applyDeaths(s, [{ id: target.id, reason: 'shot' }])
       if (checkWin(s)) return { state: s }
-      if (s.shotQueue.length) return { state: beginShot(s) }
-      return { state: startNight(s) }
+      if (s.shotQueue.length) return { state: beginShot(s, s.shotFrom ?? 'day') }
+      return { state: afterShots(s) }
     }
     case 'duel': {
       if (s.phase !== 'discussion') return { state: s0, error: '只能白天討論時決鬥。' }
@@ -941,7 +964,7 @@ export function handleIntent(
         { id: me.id, reason: 'explode' },
       ])
       if (checkWin(s)) return { state: s }
-      if (s.shotQueue.length) return { state: beginShot(s) }
+      if (s.shotQueue.length) return { state: beginShot(s, 'day') }
       return { state: startNight(s) }
     }
     case 'night': {
@@ -950,7 +973,8 @@ export function handleIntent(
       const step = n.steps[n.index]
       if (!me.alive) return { state: s0, error: '你已經死亡。' }
       const done = (n.acted[step.key] ?? []).includes(me.id)
-      if (done) return { state: s0, error: '你已經行動過了。' }
+      // 狼人可以在時限內改選目標，直到全隊達成共識或時間到。
+      if (done && step.key !== 'wolves') return { state: s0, error: '你已經行動過了。' }
       const t = intent.target ? seatById(s, intent.target) : undefined
       const t2 = intent.target2 ? seatById(s, intent.target2) : undefined
       if (step.role && !['wolves'].includes(step.key) && me.role !== step.role) {

@@ -46,3 +46,19 @@ export function publicIdentityOf(p: PlayerView | undefined): PublicIdentity | nu
   }
   return null
 }
+
+/**
+ * 聊天室頭貼只顯示「其他人都看得到」的身分。
+ * 自己的角色、狼人隊友的具體角色都還不是公開資訊，所以不算進來；
+ * 只有全體翻牌（遊戲結束）或房規公開死者身分時，自己的角色才算公開。
+ */
+export function chatIdentityOf(
+  p: PlayerView | undefined,
+  opts: { meId: string | null; rolesRevealed: boolean },
+): PublicIdentity | null {
+  if (!p) return null
+  if (p.id === opts.meId && !opts.rolesRevealed) {
+    return publicIdentityOf({ ...p, role: undefined })
+  }
+  return publicIdentityOf(p)
+}
