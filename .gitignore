@@ -12,3 +12,6 @@ Thumbs.db
 .vscode/*
 !.vscode/extensions.json
 .idea/
+
+# 立繪原圖（133 張 PNG，約 174MB）：網站實際使用 public/codex/ 的 512px WebP
+狼人殺 通過/

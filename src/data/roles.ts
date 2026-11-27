@@ -479,6 +479,17 @@ export function codexRoleId(num: number): RoleId | undefined {
   return CODEX.some((entry) => entry.num === num) ? (`codex${num}` as RoleId) : undefined
 }
 
+/** 反查角色在角色圖鑑中的編號（用來對應 public/codex/{編號}.webp 立繪）。 */
+export function roleCodexNum(role: RoleId | null | undefined): number | null {
+  if (!role) return null
+  if (role.startsWith('codex')) {
+    const num = Number(role.slice('codex'.length))
+    return Number.isFinite(num) && num > 0 ? num : null
+  }
+  const found = Object.entries(CODEX_CORE_IDS).find(([, id]) => id === role)
+  return found ? Number(found[0]) : null
+}
+
 export function roleMechanic(role: RoleId | null | undefined): RoleMechanic {
   if (!role) return 'none'
   if (ROLES[role]?.mechanic) return ROLES[role].mechanic!

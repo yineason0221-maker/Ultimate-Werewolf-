@@ -1,6 +1,7 @@
 import { useMemo, useState } from 'react'
 import { CODEX, CATEGORY_LABEL, type CodexEntry } from '../data/codex'
 import { codexRoleId, ROLE_LIST, ROLES, TEAM_LABEL } from '../data/roles'
+import { codexArt } from '../data/roleArt'
 import { Modal, TeamBadge } from './ui'
 import type { Theme } from '../hooks'
 import { ThemeButton } from './Landing'
@@ -89,8 +90,21 @@ export function Codex({ onBack, theme, onToggleTheme }: { onBack: () => void; th
                 <TeamBadge team={entry.team} />
                 {role && <span className="playable-tag">可遊玩</span>}
               </div>
-              <h3>{entry.name}</h3>
-              <p className="codex-skill">{entry.skill}</p>
+              <div className="codex-card-main">
+                <img
+                  className="codex-thumb"
+                  src={codexArt(entry.num)}
+                  alt={entry.name}
+                  loading="lazy"
+                  decoding="async"
+                  width={64}
+                  height={64}
+                />
+                <div className="codex-card-body">
+                  <h3>{entry.name}</h3>
+                  <p className="codex-skill">{entry.skill}</p>
+                </div>
+              </div>
               <p className="codex-note">⚠ {entry.note}</p>
             </button>
           )
@@ -101,14 +115,27 @@ export function Codex({ onBack, theme, onToggleTheme }: { onBack: () => void; th
       {selected && (
         <Modal title={`#${selected.num} ${selected.name}`} onClose={() => setSelected(null)} wide>
           <div className="codex-detail">
-            <div className="detail-badges">
-              <TeamBadge team={selected.team} />
-              {selectedRole && (
-                <span className="playable-tag">
-                  可遊玩・{selectedRole.mechanic ? '本遊戲家規' : '既有規則'}
-                </span>
-              )}
-              {!selectedRole && <span className="muted-tag">圖鑑資料</span>}
+            <div className="codex-detail-hero">
+              <img
+                className="codex-portrait"
+                src={codexArt(selected.num)}
+                alt={selected.name}
+                decoding="async"
+                width={132}
+                height={132}
+              />
+              <div className="codex-detail-head">
+                <h3 className="codex-detail-name">{selected.name}</h3>
+                <div className="detail-badges">
+                  <TeamBadge team={selected.team} />
+                  {selectedRole && (
+                    <span className="playable-tag">
+                      可遊玩・{selectedRole.mechanic ? '本遊戲家規' : '既有規則'}
+                    </span>
+                  )}
+                  {!selectedRole && <span className="muted-tag">圖鑑資料</span>}
+                </div>
+              </div>
             </div>
 
             <section>

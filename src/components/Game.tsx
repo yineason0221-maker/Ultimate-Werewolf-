@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useRef, useState, type FormEvent } from 'react'
 import type { ClientState, Intent, PlayerView } from '../types'
 import { ROLES, roleMechanic } from '../data/roles'
+import { publicIdentityOf } from '../data/roleArt'
 import { phaseLabel } from '../game/engine'
 import { useNow } from '../hooks'
 import { Modal, TeamBadge } from './ui'
@@ -133,6 +134,7 @@ function ChatPanel({ view, send }: { view: ClientState; send: Send }) {
   const canSend = !!me && (isDead || view.phase !== 'night' || wolfNight)
   const [text, setText] = useState('')
   const endRef = useRef<HTMLDivElement>(null)
+  const byId = useMemo(() => new Map(view.players.map((p) => [p.id, p])), [view.players])
 
   useEffect(() => {
     endRef.current?.scrollIntoView({ block: 'nearest' })
@@ -154,13 +156,26 @@ function ChatPanel({ view, send }: { view: ClientState; send: Send }) {
       </div>
       <div className="chat-list">
         {messages.length === 0 && <p className="empty small">還沒有訊息。</p>}
-        {messages.map((m) => (
-          <div key={m.id} className={`chat-msg ${m.from === me?.id ? 'mine' : ''} ch-${m.channel}`}>
-            <span className="chat-name">{m.name}</span>
-            <span className="chat-text">{m.text}</span>
-            <span className="chat-time">{timeOf(m.at)}</span>
-          </div>
-        ))}
+        {messages.map((m) => {
+          const identity = publicIdentityOf(byId.get(m.from))
+          return (
+            <div key={m.id} className={`chat-msg ${m.from === me?.id ? 'mine' : ''} ch-${m.channel}`}>
+              <span className={`chat-avatar ${identity ? 'known' : ''}`}>
+                {identity ? (
+                  <img src={identity.art} alt={identity.name} loading="lazy" decoding="async" />
+                ) : (
+                  <span className="chat-avatar-initial">{m.name.slice(0, 1)}</span>
+                )}
+              </span>
+              <span className="chat-who">
+                <span className="chat-name">{m.name}</span>
+                {identity && <span className="chat-role-tag">★ {identity.name}</span>}
+              </span>
+              <span className="chat-text">{m.text}</span>
+              <span className="chat-time">{timeOf(m.at)}</span>
+            </div>
+          )
+        })}
         <div ref={endRef} />
       </div>
       <form className="chat-input" onSubmit={submit}>

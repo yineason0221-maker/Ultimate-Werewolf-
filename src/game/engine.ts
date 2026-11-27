@@ -1136,7 +1136,8 @@ export function viewFor(s: GameState, viewerId: string | null): ClientState {
     sheriff: p.sheriff,
     revealedIdiot: p.revealedIdiot,
     canVote: p.canVote,
-    role: reveal || p.id === me?.id ? p.role : undefined,
+    role:
+      reveal || p.id === me?.id || (s.config.revealDeathRole && !p.alive) ? p.role : undefined,
     deathReason: reveal ? p.deathReason : undefined,
     deathDay: p.deathDay,
   }))
