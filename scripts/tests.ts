@@ -595,6 +595,80 @@ function fakeNight(s: GameState, extra: Partial<NightState>): GameState {
   assert(seat(s, 'P2').sheriff, '最高票當選警長')
 }
 
+// K. 白狼王自爆
+{
+  console.log('K. 白狼王自爆')
+  let s = setup(['whiteWolfKing', 'wolf', 'seer', 'villager', 'villager'])
+  const king = byRole(s, 'whiteWolfKing')
+  const prey = byRole(s, 'seer')
+  const notWolf = byRole(s, 'villager')
+  s = { ...s, phase: 'discussion', day: 1, deadline: Date.now() + 60000 }
+  const denied = handleIntent(s, notWolf.id, { t: 'explode', target: king.id })
+  assert(!!denied.error, '非白狼王不能自爆')
+  const boom = handleIntent(s, king.id, { t: 'explode', target: prey.id })
+  assert(!boom.error, '白狼王可在討論階段自爆')
+  const afterBoom = boom.state
+  assert(!seat(afterBoom, king.name).alive, '自爆後白狼王死亡')
+  assert(!seat(afterBoom, prey.name).alive, '自爆帶走指定玩家')
+  assert(afterBoom.phase === 'night', '自爆後直接進入夜晚，跳過投票')
+  assert(
+    afterBoom.broadcasts.some((b) => b.text.includes('白狼王') && b.text.includes(king.name)),
+    '自爆會公開翻牌身分',
+  )
+
+  let s2 = setup(['whiteWolfKing', 'wolf', 'seer', 'villager', 'villager'])
+  const king2 = byRole(s2, 'whiteWolfKing')
+  const prey2 = byRole(s2, 'seer')
+  s2 = { ...s2, phase: 'vote', day: 1, deadline: Date.now() + 60000, votes: { [king2.id]: prey2.id } }
+  const boom2 = handleIntent(s2, king2.id, { t: 'explode', target: prey2.id })
+  assert(!boom2.error, '白狼王在投票階段也能自爆')
+  assert(boom2.state.phase === 'night' && Object.keys(boom2.state.votes).length === 0, '投票階段自爆會作廢當天投票')
+
+  let s3 = setup(['whiteWolfKing', 'wolf', 'seer', 'villager', 'villager'])
+  const king3 = byRole(s3, 'whiteWolfKing')
+  const prey3 = byRole(s3, 'seer')
+  s3 = { ...s3, phase: 'sheriffVote', day: 1, deadline: Date.now() + 60000 }
+  const boom3 = handleIntent(s3, king3.id, { t: 'explode', target: prey3.id })
+  assert(!boom3.error && boom3.state.phase === 'night', '警長選舉階段也能自爆並跳過選舉')
+
+  let s4 = setup(['whiteWolfKing', 'wolf', 'seer', 'villager', 'villager'])
+  const king4 = byRole(s4, 'whiteWolfKing')
+  const prey4 = byRole(s4, 'seer')
+  s4 = { ...s4, phase: 'discussion', day: 1, deadline: Date.now() + 60000 }
+  const first = handleIntent(s4, king4.id, { t: 'explode', target: prey4.id }).state
+  const again = { ...first, phase: 'discussion' as const, day: first.day + 1 }
+  const twice = handleIntent(again, king4.id, { t: 'explode', target: prey4.id })
+  assert(!!twice.error, '自爆整場只能使用一次')
+}
+
+// L. 騎士決鬥的連鎖死亡技能
+{
+  console.log('L. 騎士決鬥')
+  let s = setup(['knight', 'wolfKing', 'wolf', 'villager', 'villager'])
+  const knight = byRole(s, 'knight')
+  const wolfKing = byRole(s, 'wolfKing')
+  s = { ...s, phase: 'discussion', day: 1, deadline: Date.now() + 60000 }
+  const duel = handleIntent(s, knight.id, { t: 'duel', target: wolfKing.id })
+  assert(!duel.error, '騎士發起決鬥')
+  assert(duel.state.phase === 'shot', '決鬥殺死狼王後進入開槍階段')
+  const shooter = duel.state.shotQueue[0]
+  const victim = duel.state.seats.find((p) => p.alive && p.role === 'villager')!
+  const shot = handleIntent(duel.state, shooter, { t: 'shoot', target: victim.id })
+  assert(!shot.error, '狼王可以開槍')
+  assert(shot.state.phase === 'discussion', '開槍後回到白天討論，不直接天黑')
+}
+
+// M. 守墓人沒有放逐對象時不會卡住夜晚
+{
+  console.log('M. 守墓人')
+  let s = setup(['gravekeeper', 'wolf', 'villager', 'villager'])
+  const keeper = byRole(s, 'gravekeeper')
+  s = fakeNight(s, { steps: [{ key: 'gravekeeper', label: '守墓人（查驗）', role: 'gravekeeper' }] })
+  const res = handleIntent(s, keeper.id, { t: 'night' })
+  assert(!res.error, '沒有放逐對象時守墓人可以直接結束回合')
+  assert(res.state.phase !== 'night', '守墓人結束回合後夜晚正常推進')
+}
+
 // J. 多次隨機完整對局
 {
   console.log('J. 隨機對局 x 20')

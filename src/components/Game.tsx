@@ -612,11 +612,12 @@ function NightAction({
     const targetList =
       mechanic === 'revive'
         ? view.players.filter((p) => !p.alive)
-        : alive.filter((p) =>
-            ['investigate', 'attack', 'silence', 'copy', 'convert'].includes(mechanic)
+        : alive.filter((p) => {
+            if (mechanic === 'attack' && me.team === 'wolf' && wolfIds.has(p.id)) return false
+            return ['investigate', 'attack', 'silence', 'copy', 'convert'].includes(mechanic)
               ? p.id !== me.id
-              : true,
-          )
+              : true
+          })
     const mechanicLabels = {
       investigate: ['查驗一名玩家', '查看目標的角色與陣營', '確認查驗'],
       protect: ['守護一名玩家', '目標可免受今晚的角色攻擊', '確認守護'],
@@ -795,6 +796,8 @@ function VoteStage({ view, send }: { view: ClientState; send: Send }) {
   const me = view.you
   const isSheriff = view.phase === 'sheriffVote'
   const [pick, setPick] = useState<string | null>(null)
+  const [boomOpen, setBoomOpen] = useState(false)
+  const [boomPick, setBoomPick] = useState<string | null>(null)
   const alive = view.players.filter((p) => p.alive && p.id !== me?.id)
   const voters = view.players.filter((p) => p.alive && p.canVote)
   const myVoteName =
@@ -852,6 +855,36 @@ function VoteStage({ view, send }: { view: ClientState; send: Send }) {
           />
         </div>
       </div>
+
+      {me?.canExplode && (
+        <div className="ability-box danger-box">
+          <div>
+            <b>白狼王自爆</b>
+            <p className="tiny muted">翻牌帶走一人，今天直接進入夜晚，跳過這次投票。</p>
+          </div>
+          <button className="btn btn-small btn-danger" onClick={() => setBoomOpen(true)}>
+            自爆
+          </button>
+        </div>
+      )}
+
+      {boomOpen && (
+        <Modal title="白狼王自爆" onClose={() => setBoomOpen(false)}>
+          <p className="warn">自爆會公開你的身分、帶走一名玩家，並立刻進入夜晚，跳過今天的投票。</p>
+          <TargetGrid players={alive} selected={boomPick} onSelect={setBoomPick} />
+          <button
+            className="btn btn-danger btn-block"
+            disabled={!boomPick}
+            onClick={() => {
+              if (boomPick) send({ t: 'explode', target: boomPick })
+              setBoomOpen(false)
+              setBoomPick(null)
+            }}
+          >
+            確認自爆
+          </button>
+        </Modal>
+      )}
     </section>
   )
 }

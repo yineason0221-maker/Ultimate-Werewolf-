@@ -165,8 +165,8 @@ export interface GameState {
   knightUsed: boolean
   explodeUsed: boolean
   revealAll: boolean
-  /** 開槍階段結束後要回到哪個流程：天亮（夜間死亡）或夜晚（白天放逐）。 */
-  shotFrom: 'dawn' | 'day' | null
+  /** 開槍階段結束後要回到哪個流程：天亮（夜間死亡）、夜晚（白天放逐／自爆）或繼續討論（騎士決鬥）。 */
+  shotFrom: 'dawn' | 'day' | 'duel' | null
 }
 
 export interface PlayerView {

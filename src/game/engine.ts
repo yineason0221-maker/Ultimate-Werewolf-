@@ -715,6 +715,8 @@ function afterShots(s: GameState): GameState {
   if (from === 'dawn') {
     return s.config.sheriff && s.day === 1 && !s.sheriffElected ? beginSheriffVote(s) : beginDiscussion(s)
   }
+  // 白天決鬥造成的死亡只開槍，不中斷當天的討論與投票。
+  if (from === 'duel') return beginDiscussion(s)
   return startNight(s)
 }
 
@@ -948,17 +950,21 @@ export function handleIntent(
         applyDeaths(s, [{ id: me.id, reason: 'duel' }])
       }
       if (checkWin(s)) return { state: s }
+      if (s.shotQueue.length) return { state: beginShot(s, 'duel') }
       s.deadline = Date.now() + s.config.discussSeconds * 1000
       return { state: s }
     }
     case 'explode': {
-      if (s.phase !== 'discussion') return { state: s0, error: '只能白天討論時自爆。' }
+      // 白狼王在白天發言或投票階段都能自爆；自爆即結束這一天，跳過投票。
+      if (!['discussion', 'vote', 'sheriffVote'].includes(s.phase)) {
+        return { state: s0, error: '只能白天發言或投票階段自爆。' }
+      }
       if (me.role !== 'whiteWolfKing' || !me.alive) return { state: s0, error: '你不是白狼王。' }
       if (s.explodeUsed) return { state: s0, error: '自爆已經使用過了。' }
       const target = seatById(s, intent.target)
       if (!target?.alive || target.id === me.id) return { state: s0, error: '請選擇其他存活玩家。' }
       s.explodeUsed = true
-      pushCast(s, `白狼王 ${me.name} 自爆！並帶走了 ${target.name}。`)
+      pushCast(s, `白狼王 ${me.name} 自爆，翻開身分牌，並帶走了 ${target.name}。今天直接進入夜晚，跳過投票。`)
       applyDeaths(s, [
         { id: target.id, reason: 'explode' },
         { id: me.id, reason: 'explode' },
@@ -1063,7 +1069,11 @@ export function handleIntent(
         }
         case 'gravekeeper': {
           if (me.role !== 'gravekeeper') return { state: s0, error: '你不是守墓人。' }
-          if (!s.lastExecuted) return { state: s0, error: '昨天沒有人被放逐。' }
+          // 昨天沒有人被放逐時沒有資訊可查，直接結束這一回合，避免整夜卡住。
+          if (!s.lastExecuted || intent.skip) {
+            note(me, '昨天沒有人被放逐，今晚沒有可查驗的對象。')
+            break
+          }
           if (t && t.id !== s.lastExecuted) return { state: s0, error: '只能查驗昨天被放逐的人。' }
           const target = seatById(s, s.lastExecuted)
           if (!target) return { state: s0, error: '找不到目標。' }
@@ -1185,7 +1195,10 @@ export function viewFor(s: GameState, viewerId: string | null): ClientState {
         guardLast: s.guardLast,
         canDuel: s.phase === 'discussion' && me.alive && me.role === 'knight' && !s.knightUsed,
         canExplode:
-          s.phase === 'discussion' && me.alive && me.role === 'whiteWolfKing' && !s.explodeUsed,
+          ['discussion', 'vote', 'sheriffVote'].includes(s.phase) &&
+          me.alive &&
+          me.role === 'whiteWolfKing' &&
+          !s.explodeUsed,
       }
     : null
 
