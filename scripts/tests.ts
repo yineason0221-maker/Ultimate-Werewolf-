@@ -102,6 +102,8 @@ function assert(c: boolean, msg: string) {
     '每個新增的夜間角色都有可調整的行動順序項目',
   )
   let allPlayable = true
+  let failedRole = ''
+  let failureReason = ''
   for (const [index, role] of ROLE_LIST.entries()) {
     let lobby = newLobby(`ROLE${index}`, `Host${index}`)
     for (let player = 1; player < 4; player++) {
@@ -115,17 +117,90 @@ function assert(c: boolean, msg: string) {
     const started = startGame(lobby)
     if (started.error || !started.state.seats.some((player) => player.role === role.id)) {
       allPlayable = false
+      failedRole = role.id
+      failureReason = started.error ?? '角色沒有分配到座位'
       break
     }
     if (role.id.startsWith('codex')) {
       const night = advance(started.state)
       if (!night.night?.steps.some((step) => step.key === role.id && step.role === role.id)) {
         allPlayable = false
+        failedRole = role.id
+        failureReason = '找不到夜間行動步驟'
+        break
+      }
+      let actionState = night
+      let stepsChecked = 0
+      while (
+        actionState.phase === 'night' &&
+        actionState.night?.steps[actionState.night.index]?.key !== role.id &&
+        stepsChecked++ < 200
+      ) {
+        actionState = advance(actionState)
+      }
+      const mechanic = roleMechanic(role.id)
+      const actor = actionState.seats.find((player) => player.alive && player.role === role.id)
+      const target = actionState.seats.find(
+        (player) =>
+          player.alive &&
+          player.id !== actor?.id &&
+          (mechanic !== 'attack' || !isWolfRole(player.role)),
+      )
+      if (!actor || !target || mechanic === 'none' || actionState.phase !== 'night') {
+        allPlayable = false
+        failedRole = role.id
+        failureReason = `行動前置條件不足（mechanic=${mechanic}, phase=${actionState.phase}）`
+        break
+      }
+      if (mechanic === 'revive') {
+        target.alive = false
+        target.canVote = false
+      }
+      const second = actionState.seats.find(
+        (player) => player.alive && player.id !== actor.id && player.id !== target.id,
+      )
+      const action = handleIntent(actionState, actor.id, {
+        t: 'night',
+        target: target.id,
+        ...(mechanic === 'link' && second ? { target2: second.id } : {}),
+      })
+      if (action.error) {
+        allPlayable = false
+        failedRole = role.id
+        failureReason = action.error
+        break
+      }
+      const nightState = action.state.night!
+      const effectApplied =
+        mechanic === 'investigate'
+          ? action.state.seats.find((player) => player.id === actor.id)!.privateLog.some((entry) =>
+              entry.text.includes(target.name),
+            )
+          : mechanic === 'protect'
+            ? nightState.protectedTargets.includes(target.id)
+            : mechanic === 'attack'
+              ? nightState.roleKills.includes(target.id)
+              : mechanic === 'voteBonus'
+                ? nightState.voteBonusTargets.includes(target.id)
+                : mechanic === 'silence'
+                  ? nightState.silencedTargets.includes(target.id)
+                  : mechanic === 'copy' || mechanic === 'convert'
+                    ? nightState.roleChanges.some((change) => change.mechanic === mechanic)
+                    : mechanic === 'link'
+                      ? !!second && seat(action.state, target.name).loverId === second.id
+                      : mechanic === 'revive'
+                        ? seat(action.state, target.name).alive
+                        : false
+      if (!effectApplied) {
+        allPlayable = false
+        failedRole = role.id
+        failureReason = `技能沒有套用效果（mechanic=${mechanic}, target=${target.name}, notes=${action.state.seats.find((player) => player.id === actor.id)?.privateLog.map((entry) => entry.text).join(';')})`
         break
       }
     }
   }
-  assert(allPlayable, '133 個角色皆可配置，新增角色具備夜間技能步驟')
+  if (!allPlayable) console.error(`角色測試失敗：${failedRole}，${failureReason}`)
+  assert(allPlayable, '133 個角色皆可配置，且每個新增角色的夜間技能都能成功送出並產生效果')
 }
 
 // 0d. 驗證通用家規技能都能執行
@@ -223,6 +298,25 @@ function assert(c: boolean, msg: string) {
   s = { ...s, phase: 'voteResult', day: 2 }
   s = advance(s)
   assert(s.phase === 'gameOver' && s.winner === 'third', '狼人與好人退場後第三方獲勝')
+}
+
+// 0e2. 狼人必須淘汰所有好人與第三方
+{
+  console.log('0e2. 狼人勝利條件')
+  let s = setup(['wolf', 'wolf', 'villager', 'codex82'])
+  s.seats.forEach((player) => {
+    player.alive = player.role === 'wolf' || player.role === 'villager'
+  })
+  s = { ...s, phase: 'voteResult', day: 2 }
+  s = advance(s)
+  assert(s.phase !== 'gameOver', '狼人數量追平好人時不會提前獲勝')
+
+  s.seats.forEach((player) => {
+    player.alive = player.role === 'wolf'
+  })
+  s = { ...s, phase: 'voteResult', day: 2 }
+  s = advance(s)
+  assert(s.phase === 'gameOver' && s.winner === 'wolf', '所有好人與第三方淘汰後狼人獲勝')
 }
 
 // 0f. 房主席位同時具有玩家行動權
@@ -425,6 +519,7 @@ function fakeNight(s: GameState, extra: Partial<NightState>): GameState {
   s = res.state
   const log = s.seats.find((p) => p.id === seer.id)!.privateLog.map((l) => l.text).join('|')
   assert(log.includes('好人'), '隱狼被查驗為好人')
+  assert(s.phase === 'dawn' && log.includes(hidden.name), '夜晚立即推進後，預言家仍保留可見的目標查驗筆記')
 
   let s2 = setup(['seer', 'fox', 'villager', 'wolf', 'witch'])
   const seer2 = byRole(s2, 'seer')

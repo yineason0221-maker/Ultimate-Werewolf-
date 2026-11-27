@@ -15,7 +15,7 @@
  */
 
 import { handleAction } from '../supabase/functions/game/service'
-import type { PlayerRow, Store } from '../supabase/functions/game/store'
+import type { GameMeta, PlayerRow, Store } from '../supabase/functions/game/store'
 import { isWolfRole } from '../src/data/roles'
 import type { ClientState, GameState, Intent } from '../src/types'
 
@@ -50,15 +50,36 @@ function createMemoryStore(): Store {
       const rec = games.get(roomId)
       return rec ? { state: structuredClone(rec.state), revision: rec.revision } : null
     },
-    async gameRevision(roomId) {
+    async gameMeta(roomId) {
       const rec = games.get(roomId)
-      return rec ? rec.revision : null
+      return rec
+        ? {
+            revision: rec.revision,
+            phase: rec.state.phase,
+            deadline: rec.state.deadline,
+            autoAdvance: rec.state.config.autoAdvance,
+          } satisfies GameMeta
+        : null
     },
     async saveGame(roomId, state, revision) {
       const rec = games.get(roomId)
       if (!rec || rec.revision !== revision) return false
       games.set(roomId, { state: structuredClone(state), revision: revision + 1 })
       return true
+    },
+    async deleteRoom(roomId) {
+      const room = rooms.get(roomId)
+      if (room) {
+        rooms.delete(roomId)
+        codeIndex.delete(room.code)
+      }
+      games.delete(roomId)
+      for (const [id, player] of players) {
+        if (player.roomId === roomId) {
+          players.delete(id)
+          views.delete(id)
+        }
+      }
     },
     async playerByUser(roomId, userId) {
       for (const p of players.values()) {
@@ -141,6 +162,80 @@ async function syncAll(): Promise<Record<string, ClientState>> {
     out[u.id] = res.view as ClientState
   }
   return out
+}
+
+async function verifyAutoAdvanceWithCurrentRevision() {
+  const userId = 'auto-advance-user'
+  const created = await handleAction(store, { id: userId }, { action: 'create', name: '計時測試' })
+  if (created.status !== 200 || typeof created.body.roomId !== 'string') {
+    throw new Error('無法建立自動推進測試房')
+  }
+  const testRoomId = created.body.roomId
+  const record = await store.loadGame(testRoomId)
+  if (!record) throw new Error('找不到自動推進測試房狀態')
+
+  const dueState = { ...record.state, phase: 'reveal' as const, deadline: Date.now() - 1 }
+  if (!(await store.saveGame(testRoomId, dueState, record.revision))) {
+    throw new Error('無法設定自動推進測試期限')
+  }
+
+  const revision = record.revision + 1
+  const synced = await handleAction(store, { id: userId }, {
+    action: 'sync',
+    roomId: testRoomId,
+    revision,
+  })
+  const view = synced.body.view as ClientState | undefined
+  if (synced.status !== 200 || view?.phase !== 'night') {
+    throw new Error('revision 相同且期限已到時，sync 沒有自動推進至夜晚')
+  }
+  const nightRecord = await store.loadGame(testRoomId)
+  if (!nightRecord) throw new Error('自動推進後找不到測試房狀態')
+  const manualState = {
+    ...nightRecord.state,
+    config: { ...nightRecord.state.config, autoAdvance: false },
+    deadline: Date.now() - 1,
+  }
+  if (!(await store.saveGame(testRoomId, manualState, nightRecord.revision))) {
+    throw new Error('無法設定手動推進測試狀態')
+  }
+  const manualSync = await handleAction(store, { id: userId }, {
+    action: 'sync',
+    roomId: testRoomId,
+    revision: nightRecord.revision + 1,
+  })
+  if (manualSync.status !== 200 || manualSync.body.unchanged !== true) {
+    throw new Error('關閉自動推進時，sync 不應讀取完整狀態或推進階段')
+  }
+  console.log('   自動推進回歸：revision 相同且期限到期仍會推進 ✓')
+}
+
+async function verifyHostCloseRoom() {
+  const hostId = 'close-room-host'
+  const guestId = 'close-room-guest'
+  const created = await handleAction(store, { id: hostId }, { action: 'create', name: '房主' })
+  if (created.status !== 200 || typeof created.body.roomId !== 'string') {
+    throw new Error('無法建立房主離開測試房')
+  }
+  const testRoomId = created.body.roomId
+  const code = String(created.body.code)
+  const joined = await handleAction(store, { id: guestId }, {
+    action: 'join',
+    code,
+    name: '玩家',
+  })
+  if (joined.status !== 200) throw new Error('無法加入房主離開測試房')
+
+  const guestClose = await handleAction(store, { id: guestId }, { action: 'close', roomId: testRoomId })
+  if (guestClose.status !== 403) throw new Error('非房主竟然可以結束房間')
+  const hostClose = await handleAction(store, { id: hostId }, { action: 'close', roomId: testRoomId })
+  if (hostClose.status !== 200) throw new Error('房主無法結束房間')
+
+  const guestSync = await handleAction(store, { id: guestId }, { action: 'sync', roomId: testRoomId })
+  if (guestSync.status !== 410) throw new Error('房間結束後玩家仍能同步到房間')
+  const rejoin = await handleAction(store, { id: 'late-room-user' }, { action: 'join', code, name: '新玩家' })
+  if (rejoin.status !== 404) throw new Error('房間結束後仍可透過代碼加入')
+  console.log('   房主離房回歸：移除所有座位並關閉房間 ✓')
 }
 
 /* --------------------------------- checks --------------------------------- */
@@ -256,9 +351,14 @@ async function playDiscussion() {
   const key = `chat-${view.day}`
   if (!chatLog.has(key)) {
     chatLog.add(key)
-    await must(users[0].id, { t: 'chat', text: `第 ${view.day} 天：我先發言，請大家說說看法。` })
+    const speaker = users.find((user) => before[user.id].you?.alive)
+    if (!speaker) throw new Error('討論階段沒有存活的發言玩家')
+    await new Promise((resolve) => setTimeout(resolve, 360))
+    await must(speaker.id, { t: 'chat', text: `第 ${view.day} 天：我先發言，請大家說說看法。` })
     const after = await syncAll()
-    const heard = after[users[1].id].chat.some((c) => c.text.includes('我先發言'))
+    const recipient = users.find((user) => user.id !== speaker.id && after[user.id].you?.alive)
+    if (!recipient) throw new Error('討論階段沒有可接收訊息的其他存活玩家')
+    const heard = after[recipient.id].chat.some((c) => c.text.includes('我先發言'))
     if (!heard) throw new Error('白天聊天室沒有同步給其他玩家')
   }
 
@@ -281,6 +381,8 @@ async function playShot() {
 /* ---------------------------------- run ----------------------------------- */
 
 console.log('🐺 4 人完整對局（Supabase Edge Function 邏輯層）\n')
+await verifyAutoAdvanceWithCurrentRevision()
+await verifyHostCloseRoom()
 
 // 建立房間
 const created = await call(users[0].id, { action: 'create', name: users[0].name })

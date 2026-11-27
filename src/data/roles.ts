@@ -167,7 +167,7 @@ const CORE_ROLES: Record<Exclude<RoleId, `codex${number}`>, RoleDef> = {
     tagline: '夜裡共同狩獵',
     skill: '每晚與狼隊友共同選擇一名玩家殺害。',
     note: '狼人之間互相知道身分。多數狼人選擇同一目標才會成功；票數相同視為空刀。',
-    win: '狼人數量達到或超過其他存活玩家。',
+    win: '狼人存活時，淘汰所有存活的好人與第三方角色；單純人數相等不會獲勝。',
     detailed:
       '普通狼人。夜晚所有存活的狼人共同選擇要殺害的目標，多數決；若最高票並列則今晚空刀。白天要隱藏身分、誤導好人。夜晚有專屬狼人頻道可以討論。',
   },
@@ -179,7 +179,7 @@ const CORE_ROLES: Record<Exclude<RoleId, `codex${number}`>, RoleDef> = {
     tagline: '死也要帶走一個好人',
     skill: '死亡時可開槍帶走一名存活玩家。',
     note: '被女巫毒死時無法開槍。與普通狼人一起參與夜間襲擊。',
-    win: '狼人數量達到或超過其他存活玩家。',
+    win: '狼人存活時，淘汰所有存活的好人與第三方角色；單純人數相等不會獲勝。',
     detailed:
       '狼王屬於狼人陣營，夜晚與狼隊友共同狩獵。當狼王被投票放逐、被狼人以外的技能殺死或被決鬥擊敗時，可以開槍帶走一名存活玩家；被毒死時無法開槍。',
   },
@@ -191,7 +191,7 @@ const CORE_ROLES: Record<Exclude<RoleId, `codex${number}`>, RoleDef> = {
     tagline: '白天自爆，帶走一人',
     skill: '白天討論階段可自爆，公開身分並帶走一名玩家，當天直接進入夜晚。',
     note: '自爆後跳過當天的投票，整場只有一次。',
-    win: '狼人數量達到或超過其他存活玩家。',
+    win: '狼人存活時，淘汰所有存活的好人與第三方角色；單純人數相等不會獲勝。',
     detailed:
       '白狼王在白天討論階段可以自爆：公開自己是狼人，帶走一名玩家，然後當天立即天黑，跳過投票。這個能力可以用來阻止好人放逐狼隊友，但自爆後你也會死亡。',
   },
@@ -203,7 +203,7 @@ const CORE_ROLES: Record<Exclude<RoleId, `codex${number}`>, RoleDef> = {
     tagline: '在預言家眼中是好人',
     skill: '被預言家查驗時顯示為好人，其餘規則與普通狼人相同。',
     note: '預言家的查驗結果對你有利，白天可以盡量引導預言家查你。',
-    win: '狼人數量達到或超過其他存活玩家。',
+    win: '狼人存活時，淘汰所有存活的好人與第三方角色；單純人數相等不會獲勝。',
     detailed:
       '隱狼是狼人陣營的一員，與狼隊友共同狩獵。特殊之處在於：預言家查驗你時會得到「好人」的結果，是狼隊用來反制預言家的關鍵角色。',
   },
@@ -215,7 +215,7 @@ const CORE_ROLES: Record<Exclude<RoleId, `codex${number}`>, RoleDef> = {
     tagline: '魅惑一人，同生共死',
     skill: '每晚魅惑一名玩家。當狼美人死亡時，被魅惑的玩家會一起死亡。',
     note: '同一時間只會有一名被魅惑者，重新魅惑會取代前一次。',
-    win: '狼人數量達到或超過其他存活玩家。',
+    win: '狼人存活時，淘汰所有存活的好人與第三方角色；單純人數相等不會獲勝。',
     detailed:
       '狼美人每晚可以魅惑一名存活玩家（不能是狼人）。當狼美人死亡時，當前被魅惑的玩家會立刻殉情。狼美人也可以參與狼隊的夜間襲擊。',
   },
@@ -416,11 +416,34 @@ const genericMechanicLabel: Record<RoleMechanic, string> = {
   revive: '復活玩家',
 }
 
+const genericMechanicDetails: Record<RoleMechanic, string> = {
+  none: '沒有夜間行動；白天依照角色卡上的條件發揮能力。',
+  investigate:
+    '每晚輪到此角色時，選擇一名其他存活玩家；你會在私人筆記看到目標目前的完整角色名稱與陣營。查驗本身不會淘汰目標。',
+  protect:
+    '每晚輪到此角色時，選擇一名存活玩家（可以選自己）；保護持續到本夜結算，可擋狼人襲擊與本遊戲家規的角色攻擊，但不能擋毒藥、投票放逐或預言家查驗。',
+  attack:
+    '每晚輪到此角色時，選擇一名其他存活玩家；目標在本夜結算時死亡。狼人陣營角色不能指定狼人陣營玩家；本夜受到守衛或保護技能保護的目標不會被此攻擊淘汰。',
+  voteBonus:
+    '每晚輪到此角色時，選擇一名存活玩家；該玩家在緊接著的下一次投票結算額外增加一票，包含當天的警長選舉或放逐投票。',
+  silence:
+    '每晚輪到此角色時，選擇一名其他存活玩家；目標在隔天白天不能發言或投票，效果於下一夜開始時解除。',
+  copy:
+    '每晚輪到此角色時，選擇一名其他存活玩家；本夜結算後，你的角色牌會改成目標當時的角色，並依新角色陣營計算勝負。這是角色牌替換，不會複製玩家私有筆記或已用道具。',
+  convert:
+    '每晚輪到此角色時，選擇一名其他存活玩家；本夜結算後，目標改為你的陣營：好人轉為平民、狼人轉為普通狼人、第三方轉為妖狐。目標原有角色能力會被替換。',
+  link:
+    '每晚輪到此角色時，指定兩名不同的存活玩家成為戀人；任一人死亡，另一人立即殉情。若遊戲只剩這兩名戀人存活，情侶陣營獲勝。',
+  revive:
+    '每晚輪到此角色時，選擇一名已死亡玩家；該玩家立即復活、恢復投票權，並可在後續尚未執行的夜間步驟行動。沒有死亡玩家時不能發動。',
+}
+
 const generatedRoles: Record<string, RoleDef> = Object.fromEntries(
   CODEX.filter((entry) => !CODEX_CORE_IDS[entry.num]).map((entry) => {
     const id = `codex${entry.num}` as RoleId
     const team = codexTeam(entry.num)
     const mechanic = CODEX_MECHANICS[entry.num] ?? (team === 'wolf' ? 'attack' : 'investigate')
+    const mechanicDetails = genericMechanicDetails[mechanic]
     return [
       id,
       {
@@ -429,15 +452,15 @@ const generatedRoles: Record<string, RoleDef> = Object.fromEntries(
         team,
         night: true,
         tagline: entry.skill,
-        skill: entry.skill,
+        skill: `${entry.skill}本遊戲家規：${mechanicDetails}`,
         note: entry.note,
         win:
           team === 'wolf'
-            ? '狼人數量達到或超過其他存活玩家。'
+            ? '狼人存活時，淘汰所有存活的好人與第三方角色；單純人數相等不會獲勝。'
             : team === 'third'
-              ? '在狼人與好人都無法繼續獲勝時，第三方存活者獲勝。'
+              ? '狼人與好人都已淘汰，且至少一名第三方仍存活時獲勝。'
               : '好人陣營消滅所有狼人。',
-        detailed: `本遊戲家規：${entry.skill}。自動化採用「${genericMechanicLabel[mechanic]}」效果；此角色沒有一致的通用版本，房主可在規則版本中選擇本遊戲家規。注意事項：${entry.note}。`,
+        detailed: `原始圖鑑摘要：${entry.skill}。${entry.note}。本遊戲家規採用「${genericMechanicLabel[mechanic]}」：${mechanicDetails}此自動化效果是本遊戲統一採用的家規，並非宣稱各地版本一致。`,
         mechanic,
       },
     ]

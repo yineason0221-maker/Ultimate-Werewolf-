@@ -265,14 +265,23 @@ async function sync(store: Store, user: AuthUser, body: Record<string, unknown>)
   const roomId = String(body.roomId ?? '')
   if (!roomId) return fail(400, '缺少房間資訊。')
 
-  const revision = await store.gameRevision(roomId)
-  if (revision === null) return fail(404, '找不到房間。')
-
-  // 快速路徑（省用量）：版本沒變就只回一個時間戳，
-  // 不讀 players、不讀遊戲狀態、不寫任何資料列。
+  const meta = await store.gameMeta(roomId)
+  if (!meta) return fail(410, '房間已關閉或不存在。')
   const known = Number(body.revision)
-  if (Number.isFinite(known) && body.revision !== undefined && body.revision !== null && known === revision) {
-    return ok({ revision, serverNow: Date.now(), unchanged: true })
+  const deadlineReached =
+    meta.autoAdvance &&
+    meta.phase !== 'lobby' &&
+    meta.phase !== 'gameOver' &&
+    meta.deadline > 0 &&
+    Date.now() >= meta.deadline
+  if (
+    Number.isFinite(known) &&
+    body.revision !== undefined &&
+    body.revision !== null &&
+    known === meta.revision &&
+    !deadlineReached
+  ) {
+    return ok({ revision: meta.revision, serverNow: Date.now(), unchanged: true })
   }
 
   const me = await store.playerByUser(roomId, user.id)
@@ -283,6 +292,22 @@ async function sync(store: Store, user: AuthUser, body: Record<string, unknown>)
   const seat = seatById(res.state, me.id)
   if (!seat) return fail(403, '你的座位已經被移除。')
   return ok({ view: viewFor(res.state, me.id), revision: res.revision, serverNow: Date.now() })
+}
+
+async function closeRoom(store: Store, user: AuthUser, body: Record<string, unknown>): Promise<ApiResponse> {
+  const roomId = String(body.roomId ?? '')
+  if (!roomId) return fail(400, '缺少房間資訊。')
+  if (!(await store.gameMeta(roomId))) return ok({ closed: true })
+
+  const player = await store.playerByUser(roomId, user.id)
+  if (!player) return fail(403, '你不在這個房間裡。')
+  const game = await store.loadGame(roomId)
+  if (!game) return ok({ closed: true })
+  const seat = seatById(game.state, player.id)
+  if (!seat?.isAdmin) return fail(403, '只有房主可以結束房間。')
+
+  await store.deleteRoom(roomId)
+  return ok({ closed: true })
 }
 
 export async function handleAction(
@@ -300,6 +325,8 @@ export async function handleAction(
       return applyIntent(store, user, body)
     case 'sync':
       return sync(store, user, body)
+    case 'close':
+      return closeRoom(store, user, body)
     default:
       return fail(400, '未知的操作。')
   }

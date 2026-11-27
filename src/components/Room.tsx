@@ -95,12 +95,12 @@ export function Room({
             <div className="modal-body">
               <p className="muted">
                 {isHost
-                  ? '你是房主，離開後其他玩家仍會留在房間，但沒有人能設定角色或推進流程。'
+                  ? '你是房主，離開會立即結束房間並移除所有玩家。'
                   : '遊戲由伺服器主持，離開後座位仍會保留；用同一個瀏覽器重新整理即可回到原位。'}
               </p>
               <div className="row-actions">
                 <button className="btn btn-danger" onClick={room.leave}>
-                  確認離開
+                  {isHost ? '結束房間並離開' : '確認離開'}
                 </button>
                 <button className="btn btn-ghost" onClick={() => setLeaving(false)}>
                   取消

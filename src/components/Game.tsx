@@ -186,36 +186,50 @@ function MyRoleCard({ view }: { view: ClientState }) {
   if (!me?.role) return null
   const role = ROLES[me.role]
   const logs = me.privateLog.slice(-5).reverse()
+  const investigationResults = me.privateLog
+    .filter((entry) => entry.text.startsWith('查驗結果：') || entry.text.startsWith('你查驗到妖狐'))
+    .slice(-2)
+    .reverse()
   return (
-    <details className="panel my-role">
-      <summary>
-        <span className="my-role-name">
-          我的角色：<b>{role.name}</b>
-          <TeamBadge team={role.team} />
-        </span>
-        <span className="my-role-toggle">展開 ▾</span>
-      </summary>
-      <div className="my-role-body">
-        <p className="role-skillline">{role.skill}</p>
-        <p className="muted">{role.note}</p>
-        {me.lover && <p className="lover-line">❤ 你的戀人：{me.lover.name}</p>}
-        {me.potions && (
-          <p className="potion-line">
-            解藥：{me.potions.heal ? '尚未使用' : '已使用'} ／ 毒藥：{me.potions.poison ? '尚未使用' : '已使用'}
-          </p>
-        )}
-        {logs.length > 0 && (
-          <div className="private-log">
-            <p className="config-label">我的筆記</p>
-            <ul>
-              {logs.map((l) => (
-                <li key={l.id}>{l.text}</li>
-              ))}
-            </ul>
-          </div>
-        )}
-      </div>
-    </details>
+    <>
+      {investigationResults.length > 0 && (
+        <aside className="seer-results" aria-live="polite">
+          <strong>私人查驗結果</strong>
+          {investigationResults.map((result) => (
+            <p key={result.id}>{result.text}</p>
+          ))}
+        </aside>
+      )}
+      <details className="panel my-role">
+        <summary>
+          <span className="my-role-name">
+            我的角色：<b>{role.name}</b>
+            <TeamBadge team={role.team} />
+          </span>
+          <span className="my-role-toggle">展開 ▾</span>
+        </summary>
+        <div className="my-role-body">
+          <p className="role-skillline">{role.skill}</p>
+          <p className="muted">{role.note}</p>
+          {me.lover && <p className="lover-line">❤ 你的戀人：{me.lover.name}</p>}
+          {me.potions && (
+            <p className="potion-line">
+              解藥：{me.potions.heal ? '尚未使用' : '已使用'} ／ 毒藥：{me.potions.poison ? '尚未使用' : '已使用'}
+            </p>
+          )}
+          {logs.length > 0 && (
+            <div className="private-log">
+              <p className="config-label">我的筆記</p>
+              <ul>
+                {logs.map((l) => (
+                  <li key={l.id}>{l.text}</li>
+                ))}
+              </ul>
+            </div>
+          )}
+        </div>
+      </details>
+    </>
   )
 }
 
@@ -930,7 +944,7 @@ export function GameScreen({
         {view.phase === 'voteResult' && <ResultStage view={view} />}
         {view.phase === 'shot' && <ShotStage view={view} send={send} />}
         {view.phase === 'gameOver' && <OverStage view={view} send={send} />}
-        {view.phase !== 'reveal' && view.phase !== 'gameOver' && <MyRoleCard view={view} />}
+        {view.phase !== 'reveal' && <MyRoleCard view={view} />}
         {view.you?.isAdmin && (
           <button className="voice-inline" onClick={voice.toggle}>
             {voice.enabled ? '🔊 法官語音：開啟' : '🔇 法官語音：關閉'}

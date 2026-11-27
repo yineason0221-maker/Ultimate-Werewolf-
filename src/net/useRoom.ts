@@ -94,6 +94,7 @@ export function useRoom(): RoomApi {
   const flashTimer = useRef<number | null>(null)
   const pendingRef = useRef<Pending | null>(null)
   const initializedRef = useRef(false)
+  const closingRef = useRef(false)
 
   viewRef.current = view
 
@@ -154,21 +155,35 @@ export function useRoom(): RoomApi {
     }
   }, [])
 
-  const syncNow = useCallback(() => {
+  const resetLocalRoom = useCallback(() => {
+    pendingRef.current = null
+    stopLive()
+    roomIdRef.current = null
+    playerIdRef.current = null
+    dropKey(lastRoomKey)
+    setView(null)
+    setCode(null)
+    setError(null)
+    setStatus('idle')
+  }, [stopLive])
+
+  const syncNow = useCallback((force = false) => {
     const roomId = roomIdRef.current
     if (!roomId || busyRef.current) return
     const current = viewRef.current
-    if (!current || current.phase === 'lobby' || current.phase === 'gameOver' || !current.deadline) return
+    if (!current) return
+    if (!force && (current.phase === 'lobby' || current.phase === 'gameOver')) return
     if (document.visibilityState === 'hidden') return
 
     const now = Date.now()
-    const urgent = now >= current.deadline - URGENT_MS
-    if (!urgent && now - lastPollRef.current < IDLE_POLL_MS) return
+    const urgent = current.deadline > 0 && now >= current.deadline - URGENT_MS
+    if (!force && !urgent && now - lastPollRef.current < IDLE_POLL_MS) return
     lastPollRef.current = now
 
     busyRef.current = true
     void invoke({ action: 'sync', roomId, revision: revisionRef.current })
       .then((res) => {
+        if (roomIdRef.current !== roomId) return
         if (typeof res.revision === 'number') revisionRef.current = res.revision
         if (res.view) {
           setView(res.view as ClientState)
@@ -178,13 +193,19 @@ export function useRoom(): RoomApi {
           setView((v) => (v ? { ...v, serverNow } : v))
         }
       })
-      .catch(() => {
-        /* 由下一次 sync / 使用者操作重試 */
+      .catch((e: Error) => {
+        if (roomIdRef.current !== roomId) return
+        if (/房間已關閉或不存在|你不在這個房間裡/.test(e.message)) {
+          resetLocalRoom()
+          flash('房主已結束房間，所有玩家已返回大廳。')
+          return
+        }
+        flash(friendly(e.message))
       })
       .finally(() => {
         busyRef.current = false
       })
-  }, [invoke])
+  }, [flash, invoke, resetLocalRoom])
 
   const enter = useCallback(
     (payload: EnterPayload) => {
@@ -215,6 +236,11 @@ export function useRoom(): RoomApi {
             filter: `player_id=eq.${payload.playerId}`,
           },
           (message) => {
+            if (message.eventType === 'DELETE') {
+              resetLocalRoom()
+              flash('你已被移出房間，或房主已結束房間。')
+              return
+            }
             const row = message.new as { payload?: ClientState; revision?: number } | null
             if (typeof row?.revision === 'number') revisionRef.current = row.revision
             if (row?.payload) setView(row.payload)
@@ -225,7 +251,7 @@ export function useRoom(): RoomApi {
 
       tickerRef.current = window.setInterval(syncNow, TICK_MS)
     },
-    [stopLive, syncNow],
+    [flash, resetLocalRoom, stopLive, syncNow],
   )
 
   const createRoom = useCallback(
@@ -292,11 +318,14 @@ export function useRoom(): RoomApi {
       if (!roomId) return
       void invoke({ action: 'intent', roomId, intent })
         .then((res) => {
+          if (roomIdRef.current !== roomId) return
           if (typeof res.revision === 'number') revisionRef.current = res.revision
           if (res.view) setView(res.view as ClientState)
           if (res.error) flash(String(res.error))
         })
-        .catch((e: Error) => flash(friendly(e.message)))
+        .catch((e: Error) => {
+          if (roomIdRef.current === roomId) flash(friendly(e.message))
+        })
     },
     [flash, invoke],
   )
@@ -309,16 +338,25 @@ export function useRoom(): RoomApi {
   }, [createRoom, joinRoom])
 
   const leave = useCallback(() => {
-    pendingRef.current = null
-    stopLive()
-    roomIdRef.current = null
-    playerIdRef.current = null
-    dropKey(lastRoomKey)
-    setView(null)
-    setCode(null)
-    setError(null)
-    setStatus('idle')
-  }, [stopLive])
+    const roomId = roomIdRef.current
+    if (!roomId || !viewRef.current?.you?.isAdmin) {
+      resetLocalRoom()
+      return
+    }
+    if (closingRef.current) return
+
+    closingRef.current = true
+    void invoke({ action: 'close', roomId })
+      .then(() => {
+        if (roomIdRef.current === roomId) resetLocalRoom()
+      })
+      .catch((e: Error) => {
+        if (roomIdRef.current === roomId) flash(friendly(e.message))
+      })
+      .finally(() => {
+        closingRef.current = false
+      })
+  }, [flash, invoke, resetLocalRoom])
 
   // 重新整理後自動回到上一間房（若網址有 ?room= 則交給使用者手動加入）
   useEffect(() => {
@@ -337,7 +375,7 @@ export function useRoom(): RoomApi {
 
   useEffect(() => {
     const onVisible = () => {
-      if (document.visibilityState === 'visible') syncNow()
+      if (document.visibilityState === 'visible') syncNow(true)
     }
     document.addEventListener('visibilitychange', onVisible)
     return () => {

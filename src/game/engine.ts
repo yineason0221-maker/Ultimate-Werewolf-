@@ -741,8 +741,8 @@ function checkWin(s: GameState): boolean {
     }
     return setWin(s, 'good', '所有狼人都已被淘汰，好人陣營獲勝！')
   }
-  if (wolves.length >= others.length) {
-    return setWin(s, 'wolf', '狼人數量已達到或超過其他存活玩家，狼人陣營獲勝！')
+  if (others.length === 0) {
+    return setWin(s, 'wolf', '所有好人與第三方角色都已被淘汰，狼人陣營獲勝！')
   }
   return false
 }
@@ -787,14 +787,15 @@ export function handleIntent(
   playerId: string,
   intent: Intent,
 ): { state: GameState; error?: string } {
-  const me = seatById(s0, playerId)
-  if (!me) return { state: s0, error: '找不到玩家。' }
+  const originalMe = seatById(s0, playerId)
+  if (!originalMe) return { state: s0, error: '找不到玩家。' }
 
   if (intent.t !== 'night' && intent.t !== 'vote' && intent.t !== 'chat' && intent.t !== 'shoot' && intent.t !== 'duel' && intent.t !== 'explode') {
-    if (!me.isAdmin) return { state: s0, error: '只有管理員可以操作。' }
+    if (!originalMe.isAdmin) return { state: s0, error: '只有管理員可以操作。' }
   }
 
   const s = clone(s0)
+  const me = seatById(s, playerId)!
 
   switch (intent.t) {
     case 'start': {

@@ -1,6 +1,6 @@
 import type { SupabaseClient } from 'npm:@supabase/supabase-js@2'
 import type { GameState } from '../../../src/types.ts'
-import type { PlayerRow, Store } from './store.ts'
+import type { GameMeta, PlayerRow, Store } from './store.ts'
 
 /** 以 service_role 存取資料表（繞過 RLS，僅存在於 Edge Function）。 */
 export function createSupabaseStore(admin: SupabaseClient): Store {
@@ -41,14 +41,21 @@ export function createSupabaseStore(admin: SupabaseClient): Store {
       return { state: data.state as GameState, revision: Number(data.revision) }
     },
 
-    async gameRevision(roomId) {
+    async gameMeta(roomId) {
       const { data, error } = await admin
         .from('games')
-        .select('revision')
+        .select('revision, phase, deadline, auto_advance')
         .eq('room_id', roomId)
         .maybeSingle()
       if (error) throw error
-      return data ? Number(data.revision) : null
+      return data
+        ? {
+            revision: Number(data.revision),
+            phase: data.phase as GameMeta['phase'],
+            deadline: Number(data.deadline),
+            autoAdvance: Boolean(data.auto_advance),
+          }
+        : null
     },
 
     async saveGame(roomId, state, revision) {
@@ -60,6 +67,11 @@ export function createSupabaseStore(admin: SupabaseClient): Store {
         .select('revision')
       if (error) return false
       return Array.isArray(data) && data.length > 0
+    },
+
+    async deleteRoom(roomId) {
+      const { error } = await admin.from('rooms').delete().eq('id', roomId)
+      if (error) throw error
     },
 
     async playerByUser(roomId, userId) {
