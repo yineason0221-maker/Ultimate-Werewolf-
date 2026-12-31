@@ -1,6 +1,8 @@
 import { useEffect, useMemo, useRef, useState, type FormEvent } from 'react'
 import type { ClientState, Intent, PlayerView } from '../types'
 import { ROLES, roleMechanic } from '../data/roles'
+import { specFor } from '../data/roleSpecs'
+import { variantFor } from '../data/ruleVariants'
 import { chatIdentityOf } from '../data/roleArt'
 import { phaseLabel } from '../game/engine'
 import { useNow } from '../hooks'
@@ -231,6 +233,7 @@ function MyRoleCard({ view }: { view: ClientState }) {
         </summary>
         <div className="my-role-body">
           <p className="role-skillline">{role.skill}</p>
+          <p className="muted">本局版本：{variantFor(me.role, view.config).name} — {variantFor(me.role, view.config).desc}</p>
           <p className="muted">{role.note}</p>
           {me.lover && <p className="lover-line">❤ 你的戀人：{me.lover.name}</p>}
           {me.potions && (
@@ -407,7 +410,7 @@ function NightAction({
         <p className="action-title">選擇今晚要守護的人</p>
         <p className="hint-line">可以守自己，但今晚不能連續守護同一個人。</p>
         <TargetGrid
-          players={alive.filter((p) => p.id !== me.guardLast)}
+          players={alive.filter((p) => variantFor('guard', view.config).id === 'house' || p.id !== me.guardLast)}
           selected={target}
           onSelect={setTarget}
         />
@@ -437,7 +440,7 @@ function NightAction({
         </div>
         <p className="action-title">{myPick ? '更改今晚要殺害的玩家' : '選擇今晚要殺害的玩家'}</p>
         <TargetGrid
-          players={alive.filter((p) => !wolfIds.has(p.id))}
+          players={alive.filter((p) => view.config.wolfSelfKill || !wolfIds.has(p.id))}
           selected={chosen}
           onSelect={setTarget}
         />
@@ -457,8 +460,13 @@ function NightAction({
         >
           {myPick ? '更改獵殺目標' : '確認獵殺'}
         </button>
+        {view.config.wolfSelfKill && (
+          <button className="btn btn-ghost" onClick={() => send({ t: 'night', target: 'skip' })}>
+            空刀（今晚不殺人）
+          </button>
+        )}
         <p className="tiny muted">
-          所有狼人都選同一人後才會自動進入下一步；時間到仍未達成共識就按多數決定，票數相同則今晚空刀。
+          所有狼人都選同一人後才會自動進入下一步；時間到仍未達成共識就按多數決定，票數相同則今晚空刀。主流版可自刀騙藥。
         </p>
         {myPick && !consensus && (
           <p className="tiny muted">你已選擇目標，可以在時間結束前到狼人頻道討論後更改。</p>
@@ -488,7 +496,8 @@ function NightAction({
     const potions = me.potions ?? { heal: true, poison: true }
     const victim = view.witchVictim
     const selfVictim = victim === me.name
-    const canHeal = potions.heal && !!victim && (!selfVictim || view.config.witchSelfSave)
+    const witchVariant = variantFor('witch', view.config).id
+    const canHeal = potions.heal && !!victim && (!selfVictim || witchVariant === 'house' || (witchVariant === 'first-night' && view.day === 1))
     return (
       <div className="action-box">
         <p className="action-title">女巫的藥</p>
@@ -504,7 +513,7 @@ function NightAction({
           >
             💊 解藥 {potions.heal ? '（可用）' : '（已用）'}
           </button>
-          <span className="tiny muted">{selfVictim && !view.config.witchSelfSave ? '本局不能自救' : ''}</span>
+          <span className="tiny muted">{selfVictim && !canHeal ? '本局版本不能自救' : ''}</span>
         </div>
         <p className="action-title small-title">毒藥</p>
         <TargetGrid
@@ -584,7 +593,7 @@ function NightAction({
         <p className="action-title">魅惑一名玩家</p>
         <p className="hint-line">你死亡時，被魅惑的玩家會一起死亡。不能魅惑狼人。</p>
         <TargetGrid
-          players={alive.filter((p) => !wolfIds.has(p.id))}
+          players={alive.filter((p) => view.config.wolfSelfKill || !wolfIds.has(p.id))}
           selected={target}
           onSelect={setTarget}
         />
@@ -608,9 +617,16 @@ function NightAction({
   }
 
   const mechanic = roleMechanic(me.role)
+  const spec = specFor(me.role)
+  const specMain = !!spec && view.config.roleVariants?.[me.role!] !== 'house'
   if (key === me.role && mechanic !== 'none') {
-    const targetList =
-      mechanic === 'revive'
+    const targetList = specMain
+      ? spec!.target === 'dead'
+        ? view.players.filter((p) => !p.alive)
+        : spec!.target === 'none'
+          ? alive.filter((p) => p.id === me.id)
+          : alive.filter((p) => (spec!.target === 'other' || !spec!.target ? p.id !== me.id : true))
+      : mechanic === 'revive'
         ? view.players.filter((p) => !p.alive)
         : alive.filter((p) => {
             if (mechanic === 'attack' && me.team === 'wolf' && wolfIds.has(p.id)) return false
@@ -630,14 +646,14 @@ function NightAction({
       revive: ['復活一名玩家', '選擇一名已死亡的玩家', '確認復活'],
       none: ['', '', ''],
     } as const
-    const [title, hint, submitLabel] = mechanicLabels[mechanic]
+    const [title, hint, submitLabel] = specMain ? ['專屬技能', spec!.desc, '確認發動'] as const : mechanicLabels[mechanic]
 
     return (
       <div className="action-box">
         <p className="action-title">{title}</p>
         <p className="hint-line">{hint}</p>
         <TargetGrid players={targetList} selected={target} onSelect={setTarget} />
-        {mechanic === 'link' && (
+        {(mechanic === 'link' || (specMain && spec!.target === 'two')) && (
           <>
             <p className="config-label">第二位玩家</p>
             <TargetGrid
@@ -649,8 +665,8 @@ function NightAction({
         )}
         <button
           className="btn btn-primary"
-          disabled={!target || (mechanic === 'link' && !target2)}
-          onClick={() => send({ t: 'night', target, ...(mechanic === 'link' ? { target2 } : {}) })}
+          disabled={!target || ((mechanic === 'link' || (specMain && spec!.target === 'two')) && !target2)}
+          onClick={() => send({ t: 'night', target, ...((mechanic === 'link' || (specMain && spec!.target === 'two')) ? { target2 } : {}) })}
         >
           {submitLabel}
         </button>
@@ -744,8 +760,8 @@ function DiscussionStage({ view, send }: { view: ClientState; send: Send }) {
       {me?.canExplode && (
         <div className="ability-box danger-box">
           <div>
-            <b>白狼王自爆</b>
-            <p className="tiny muted">公開身分並帶走一人，今天直接進入夜晚。</p>
+            <b>{me.role === 'whiteWolfKing' ? '白狼王自爆' : '狼人自爆'}</b>
+            <p className="tiny muted">{me.role === 'whiteWolfKing' ? '公開身分並帶走一人，今天直接進入夜晚。' : '公開身分自爆，今天直接進入夜晚（不帶人）。'}</p>
           </div>
           <button className="btn btn-small btn-danger" onClick={() => setBoomOpen(true)}>
             自爆
@@ -772,14 +788,16 @@ function DiscussionStage({ view, send }: { view: ClientState; send: Send }) {
       )}
 
       {boomOpen && (
-        <Modal title="白狼王自爆" onClose={() => setBoomOpen(false)}>
-          <p className="warn">自爆會公開你的身分、帶走一名玩家，並立刻進入夜晚，跳過今天的投票。</p>
-          <TargetGrid players={alive} selected={pick} onSelect={setPick} />
+        <Modal title="狼人自爆" onClose={() => setBoomOpen(false)}>
+          <p className="warn">{me?.role === 'whiteWolfKing' ? '自爆會公開你的身分、帶走一名玩家，並立刻進入夜晚，跳過今天的投票。' : '自爆會公開你的身分並立刻進入夜晚，不帶走任何人。'}</p>
+          {me?.role === 'whiteWolfKing' && (
+            <TargetGrid players={alive} selected={pick} onSelect={setPick} />
+          )}
           <button
             className="btn btn-danger btn-block"
-            disabled={!pick}
+            disabled={me?.role === 'whiteWolfKing' && !pick}
             onClick={() => {
-              if (pick) send({ t: 'explode', target: pick })
+              send({ t: 'explode', target: pick ?? undefined })
               setBoomOpen(false)
               setPick(null)
             }}
@@ -792,14 +810,97 @@ function DiscussionStage({ view, send }: { view: ClientState; send: Send }) {
   )
 }
 
+function SheriffStage({ view, send }: { view: ClientState; send: Send }) {
+  const me = view.you
+  const candidacy = view.phase === 'sheriffCandidacy'
+  const candidates = view.players.filter((p) => view.sheriffCandidates.includes(p.id))
+  return (
+    <section className="stage-card vote-card">
+      <p className="eyebrow">警長競選</p>
+      <h2>{candidacy ? '要上警競選警長嗎？' : view.sheriffCurrentSpeaker ? '候選人依序發言' : '候選人退水階段'}</h2>
+      <p className="muted">
+        {candidacy
+          ? '上警者發言拉票，之後只有警下玩家能投票；警長擁有 1.5 票，死亡可移交或撕毀警徽。'
+          : `目前候選人：${candidates.map((p) => p.name).join('、') || '無'}。退水者不能投票。`}
+      </p>
+      {me?.alive && (candidacy || me.sheriffCandidate) ? (
+        <div className="row-actions">
+          {candidacy ? (
+            <>
+              <button className="btn btn-primary" onClick={() => send({ t: 'sheriffRun', run: true })}>上警</button>
+              <button className="btn btn-ghost" onClick={() => send({ t: 'sheriffRun', run: false })}>警下</button>
+            </>
+          ) : view.sheriffCurrentSpeaker ? (
+            me.sheriffSpeaker ? (
+              <button className="btn btn-primary" onClick={() => send({ t: 'sheriffSpeechDone' })}>發言完畢</button>
+            ) : (
+              <p className="muted">等待候選人發言…</p>
+            )
+          ) : (
+            <>
+              <button className="btn btn-primary" onClick={() => send({ t: 'sheriffWithdraw', withdraw: false })}>留在警上</button>
+              <button className="btn btn-ghost" onClick={() => send({ t: 'sheriffWithdraw', withdraw: true })}>退水</button>
+            </>
+          )}
+        </div>
+      ) : (
+        <p className="muted">等待其他玩家決定…</p>
+      )}
+      {me?.canExplode && (
+        <button className="btn btn-danger" onClick={() => send({ t: 'explode' })}>
+          狼人自爆（吞警徽流程）
+        </button>
+      )}
+    </section>
+  )
+}
+
+function BadgeStage({ view, send }: { view: ClientState; send: Send }) {
+  const [pick, setPick] = useState<string | null>(null)
+  const alive = view.players.filter((p) => p.alive)
+  return (
+    <section className="stage-card vote-card">
+      <p className="eyebrow">警徽移交</p>
+      <h2>{view.you?.canBadge ? '選擇警徽繼承人，或撕毀警徽' : '警長正在決定警徽去向'}</h2>
+      {view.you?.canBadge && (
+        <>
+          <TargetGrid players={alive} selected={pick} onSelect={setPick} />
+          <div className="row-actions">
+            <button className="btn btn-primary" disabled={!pick} onClick={() => pick && send({ t: 'badge', target: pick })}>
+              移交警徽
+            </button>
+            <button className="btn btn-danger" onClick={() => send({ t: 'badge', target: null })}>
+              撕毀警徽
+            </button>
+          </div>
+        </>
+      )}
+    </section>
+  )
+}
+
 function VoteStage({ view, send }: { view: ClientState; send: Send }) {
   const me = view.you
   const isSheriff = view.phase === 'sheriffVote'
   const [pick, setPick] = useState<string | null>(null)
   const [boomOpen, setBoomOpen] = useState(false)
   const [boomPick, setBoomPick] = useState<string | null>(null)
-  const alive = view.players.filter((p) => p.alive && p.id !== me?.id)
-  const voters = view.players.filter((p) => p.alive && p.canVote)
+  const pkIds = isSheriff ? view.sheriffPkCandidates : view.votePkCandidates
+  const sheriffAllowed =
+    isSheriff && view.config.sheriffMode === 'full'
+      ? view.sheriffCandidates.filter((id) => !view.sheriffWithdrawn.includes(id))
+      : null
+  const alive = view.players.filter(
+    (p) =>
+      p.alive &&
+      p.id !== me?.id &&
+      (!pkIds.length || pkIds.includes(p.id)) &&
+      (!sheriffAllowed || sheriffAllowed.includes(p.id)),
+  )
+  const iAmCandidate = isSheriff && !!me && view.sheriffCandidates.includes(me.id)
+  const voters = view.players.filter(
+    (p) => p.alive && p.canVote && !(isSheriff && view.config.sheriffMode === 'full' && view.sheriffCandidates.includes(p.id)),
+  )
   const myVoteName =
     view.myVote && view.myVote !== 'skip'
       ? view.players.find((p) => p.id === view.myVote)?.name
@@ -814,6 +915,8 @@ function VoteStage({ view, send }: { view: ClientState; send: Send }) {
 
       {!me?.alive ? (
         <p className="muted">你已死亡，無法投票。</p>
+      ) : iAmCandidate ? (
+        <p className="muted">你在警上（候選人），不能投票，請等待警下玩家投票。</p>
       ) : !me.canVote ? (
         <p className="muted">你沒有投票權，只能旁觀。</p>
       ) : view.myVote ? (
@@ -828,7 +931,7 @@ function VoteStage({ view, send }: { view: ClientState; send: Send }) {
       ) : (
         <>
           <p className="hint-line">
-            {isSheriff ? '最高票者當選警長，擁有 1.5 票。' : '最高票者會被放逐；平票則無人被放逐。'}
+            {pkIds.length ? '平票 PK：只能投給平票玩家，再平票則無人出局/警徽流失。' : isSheriff ? '警下玩家投票，最高票者當選警長，擁有 1.5 票。' : '最高票者會被放逐；平票進入 PK。'}
           </p>
           <TargetGrid players={alive} selected={pick} onSelect={setPick} />
           <div className="row-actions">
@@ -859,8 +962,8 @@ function VoteStage({ view, send }: { view: ClientState; send: Send }) {
       {me?.canExplode && (
         <div className="ability-box danger-box">
           <div>
-            <b>白狼王自爆</b>
-            <p className="tiny muted">翻牌帶走一人，今天直接進入夜晚，跳過這次投票。</p>
+            <b>{me.role === 'whiteWolfKing' ? '白狼王自爆' : '狼人自爆'}</b>
+            <p className="tiny muted">{me.role === 'whiteWolfKing' ? '翻牌帶走一人，' : '翻牌自爆，'}今天直接進入夜晚，跳過這次投票。</p>
           </div>
           <button className="btn btn-small btn-danger" onClick={() => setBoomOpen(true)}>
             自爆
@@ -869,14 +972,16 @@ function VoteStage({ view, send }: { view: ClientState; send: Send }) {
       )}
 
       {boomOpen && (
-        <Modal title="白狼王自爆" onClose={() => setBoomOpen(false)}>
-          <p className="warn">自爆會公開你的身分、帶走一名玩家，並立刻進入夜晚，跳過今天的投票。</p>
-          <TargetGrid players={alive} selected={boomPick} onSelect={setBoomPick} />
+        <Modal title="狼人自爆" onClose={() => setBoomOpen(false)}>
+          <p className="warn">{me?.role === 'whiteWolfKing' ? '自爆會公開你的身分、帶走一名玩家，並立刻進入夜晚，跳過今天的投票。' : '自爆會公開你的身分並立刻進入夜晚，不帶走任何人。'}</p>
+          {me?.role === 'whiteWolfKing' && (
+            <TargetGrid players={alive} selected={boomPick} onSelect={setBoomPick} />
+          )}
           <button
             className="btn btn-danger btn-block"
-            disabled={!boomPick}
+            disabled={me?.role === 'whiteWolfKing' && !boomPick}
             onClick={() => {
-              if (boomPick) send({ t: 'explode', target: boomPick })
+              send({ t: 'explode', target: boomPick ?? undefined })
               setBoomOpen(false)
               setBoomPick(null)
             }}
@@ -1009,6 +1114,8 @@ export function GameScreen({
         {view.phase === 'night' && <NightStage view={view} send={send} />}
         {view.phase === 'dawn' && <DawnStage view={view} />}
         {view.phase === 'discussion' && <DiscussionStage view={view} send={send} />}
+        {(view.phase === 'sheriffCandidacy' || view.phase === 'sheriffWithdraw') && <SheriffStage view={view} send={send} />}
+        {view.phase === 'badgeTransfer' && <BadgeStage view={view} send={send} />}
         {(view.phase === 'vote' || view.phase === 'sheriffVote') && <VoteStage view={view} send={send} />}
         {view.phase === 'voteResult' && <ResultStage view={view} />}
         {view.phase === 'shot' && <ShotStage view={view} send={send} />}

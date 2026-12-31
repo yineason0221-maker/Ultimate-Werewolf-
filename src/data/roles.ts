@@ -1,5 +1,6 @@
 import type { RoleId, Team } from '../types.ts'
 import { CODEX } from './codex.ts'
+import { specFor } from './roleSpecs.ts'
 
 export type RoleMechanic =
   | 'none'
@@ -425,7 +426,7 @@ const genericMechanicDetails: Record<RoleMechanic, string> = {
   attack:
     '每晚輪到此角色時，選擇一名其他存活玩家；目標在本夜結算時死亡。狼人陣營角色不能指定狼人陣營玩家；本夜受到守衛或保護技能保護的目標不會被此攻擊淘汰。',
   voteBonus:
-    '每晚輪到此角色時，選擇一名存活玩家；該玩家在緊接著的下一次投票結算額外增加一票，包含當天的警長選舉或放逐投票。',
+    '每晚輪到此角色時，選擇一名存活玩家；該玩家在當天的放逐投票結算額外增加一票（不包含警長選舉）。',
   silence:
     '每晚輪到此角色時，選擇一名其他存活玩家；目標在隔天白天不能發言或投票，效果於下一夜開始時解除。',
   copy:
@@ -452,7 +453,7 @@ const generatedRoles: Record<string, RoleDef> = Object.fromEntries(
         team,
         night: true,
         tagline: entry.skill,
-        skill: `${entry.skill}本遊戲家規：${mechanicDetails}`,
+        skill: specFor(id) ? `${specFor(id)!.desc}（家規版：${mechanicDetails}）` : `${entry.skill}本遊戲家規：${mechanicDetails}`,
         note: entry.note,
         win:
           team === 'wolf'
@@ -460,7 +461,9 @@ const generatedRoles: Record<string, RoleDef> = Object.fromEntries(
             : team === 'third'
               ? '狼人與好人都已淘汰，且至少一名第三方仍存活時獲勝。'
               : '好人陣營消滅所有狼人。',
-        detailed: `原始圖鑑摘要：${entry.skill}。${entry.note}。本遊戲家規採用「${genericMechanicLabel[mechanic]}」：${mechanicDetails}此自動化效果是本遊戲統一採用的家規，並非宣稱各地版本一致。`,
+        detailed: specFor(id)
+          ? `原始圖鑑摘要：${entry.skill}。${entry.note}。主流版專屬技能：${specFor(id)!.desc}${specFor(id)!.src === 'C' ? '（查無一致版本，此為本遊戲家規設計）' : ''}家規版改用通用機制「${genericMechanicLabel[mechanic]}」：${mechanicDetails}`
+          : `原始圖鑑摘要：${entry.skill}。${entry.note}。本遊戲家規採用「${genericMechanicLabel[mechanic]}」：${mechanicDetails}此自動化效果是本遊戲統一採用的家規，並非宣稱各地版本一致。`,
         mechanic,
       },
     ]

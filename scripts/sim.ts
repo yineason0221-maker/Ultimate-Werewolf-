@@ -54,7 +54,7 @@ while (s.phase !== 'gameOver' && loop++ < 400) {
       if (p && !acted.includes(p.id)) {
         actor = p
         const v = s.night!.wolfTarget ? s.seats.find((x) => x.id === s.night!.wolfTarget) : null
-        if (v && v.alive && s.potions[p.id]?.heal && nights > 0) intent = { t: 'night', heal: true }
+        if (v && v.alive && s.potions[p.id]?.heal && nights > 0 && (v.id !== p.id || s.config.witchSelfSave)) intent = { t: 'night', heal: true }
         else intent = { t: 'night', skip: true }
       }
     } else if (step.key === 'guard') {
@@ -91,11 +91,40 @@ while (s.phase !== 'gameOver' && loop++ < 400) {
     continue
   }
 
+  if (s.phase === 'sheriffWithdraw' && s.sheriffCurrentSpeaker) { /* handled below via view */ }
+  if (s.phase === 'sheriffWithdraw' && (s.sheriffSpeechIndex ?? 0) < (s.sheriffSpeechOrder?.length ?? 0)) {
+    const speaker = s.sheriffSpeechOrder![s.sheriffSpeechIndex ?? 0]
+    const res = handleIntent(s, speaker, { t: 'sheriffSpeechDone' })
+    if (res.error) throw new Error(`speech: ${res.error}`)
+    s = res.state; continue
+  }
+  if (s.phase === 'sheriffCandidacy' || s.phase === 'sheriffWithdraw') {
+    const ids = s.phase === 'sheriffCandidacy' ? alive().map((p) => p.id) : (s.sheriffCandidates ?? [])
+    const pending = ids.filter((id) => !s.sheriffDecisions?.[id])
+    if (!pending.length) { s = advance(s); continue }
+    const res = s.phase === 'sheriffCandidacy'
+      ? handleIntent(s, pending[0], { t: 'sheriffRun', run: Math.random() < 0.4 })
+      : handleIntent(s, pending[0], { t: 'sheriffWithdraw', withdraw: Math.random() < 0.5 })
+    if (res.error) throw new Error(`sheriff: ${res.error}`)
+    s = res.state
+    continue
+  }
+  if (s.phase === 'badgeTransfer') {
+    const from = s.pendingBadgeFrom!
+    const target = pick(alive())
+    const res = handleIntent(s, from, { t: 'badge', target: target?.id ?? null })
+    if (res.error) throw new Error(`badge: ${res.error}`)
+    s = res.state
+    continue
+  }
   if (s.phase === 'vote' || s.phase === 'sheriffVote') {
-    const voters = alive().filter((p) => p.canVote)
+    const voters = alive().filter((p) => p.canVote && !p.voteBlocked && !(s.phase === 'sheriffVote' && s.config.sheriffMode === 'full' && (s.sheriffCandidates ?? []).includes(p.id)))
     const pending = voters.filter((p) => !s.votes[p.id])
     if (!pending.length) { s = advance(s); continue }
-    const targets = alive().filter((p) => p.id !== pending[0].id)
+    const pk = s.phase === 'vote' ? s.votePkCandidates : s.sheriffPkCandidates
+    const sheriffAllowed = s.phase === 'sheriffVote' && s.config.sheriffMode === 'full' ? (s.sheriffCandidates ?? []).filter((id) => !(s.sheriffWithdrawn ?? []).includes(id)) : null
+    const targets = alive().filter((p) => p.id !== pending[0].id && (!pk?.length || pk.includes(p.id)) && (!sheriffAllowed || sheriffAllowed.includes(p.id)))
+    if (!targets.length) { const res = handleIntent(s, pending[0].id, { t: 'vote', target: 'skip' }); if (res.error) throw new Error(res.error); s = res.state; continue }
     const res = handleIntent(s, pending[0].id, { t: 'vote', target: pick(targets).id })
     if (res.error) throw new Error(`vote ${pending[0].name}: ${res.error}`)
     s = res.state

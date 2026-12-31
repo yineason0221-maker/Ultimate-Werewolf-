@@ -10,7 +10,10 @@
     "preview": "vite preview --host 127.0.0.1",
     "typecheck": "tsc --noEmit",
     "test": "bun run scripts/tests.ts",
-    "test:e2e": "bun run scripts/e2e-supabase.ts"
+    "test:e2e": "bun run scripts/e2e-supabase.ts",
+    "test:audit": "bun run scripts/audit-tests.ts",
+    "test:rules": "bun run scripts/rules-tests.ts",
+    "test:roles": "bun run scripts/roles-tests.ts"
   },
   "dependencies": {
     "@supabase/supabase-js": "^2.119.2",

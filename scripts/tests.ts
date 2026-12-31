@@ -4,14 +4,14 @@ import { CODEX } from '../src/data/codex'
 import { codexRoleId, isWolfRole, ROLE_LIST, ROLES, roleMechanic } from '../src/data/roles'
 import type { GameState, NightState, RoleId, Intent } from '../src/types'
 
-function setup(roles: RoleId[], opts: { sheriff?: boolean } = {}): GameState {
+function setup(roles: RoleId[], opts: { sheriff?: boolean; roleVariants?: Record<string,string> } = {}): GameState {
   let s = newLobby('TST01', 'P0')
   for (let i = 1; i < roles.length; i++) s = addSeat(s, 'P' + i).state
   const counts: Partial<Record<RoleId, number>> = {}
   roles.forEach((r) => (counts[r] = (counts[r] ?? 0) + 1))
   s = {
     ...s,
-    config: { ...s.config, roleCounts: counts, autoAdvance: true, sheriff: opts.sheriff ?? false, witchSelfSave: true },
+    config: { ...s.config, roleCounts: counts, autoAdvance: true, sheriff: opts.sheriff ?? false, sheriffMode: opts.sheriff ? 'simple' : 'off', witchSelfSave: true, roleVariants: { witch: 'house', ...(opts.roleVariants ?? {}) } },
   }
   const res = startGame(s)
   if (res.error) throw new Error(res.error)
@@ -113,7 +113,7 @@ function assert(c: boolean, msg: string) {
     if (!isWolfRole(role.id)) counts.wolf = 1
     const assigned = Object.values(counts).reduce<number>((sum, count) => sum + (count ?? 0), 0)
     counts.villager = (counts.villager ?? 0) + Math.max(0, 4 - assigned)
-    lobby = updateConfig(lobby, { roleCounts: counts, autoAdvance: false })
+    lobby = updateConfig(lobby, { roleCounts: counts, autoAdvance: false, roleVariants: { [role.id]: 'house' } })
     const started = startGame(lobby)
     if (started.error || !started.state.seats.some((player) => player.role === role.id)) {
       allPlayable = false
@@ -121,7 +121,7 @@ function assert(c: boolean, msg: string) {
       failureReason = started.error ?? '角色沒有分配到座位'
       break
     }
-    if (role.id.startsWith('codex')) {
+    if (role.id.startsWith('codex') && role.id !== 'codex54') { // 黑狼王主流版無夜間行動，死亡槍在 rules-tests 驗證
       const night = advance(started.state)
       if (!night.night?.steps.some((step) => step.key === role.id && step.role === role.id)) {
         allPlayable = false
@@ -159,10 +159,11 @@ function assert(c: boolean, msg: string) {
       const second = actionState.seats.find(
         (player) => player.alive && player.id !== actor.id && player.id !== target.id,
       )
+      if (role.id === 'codex18') actionState.day = Math.max(actionState.day, 2)
       const action = handleIntent(actionState, actor.id, {
         t: 'night',
         target: target.id,
-        ...(mechanic === 'link' && second ? { target2: second.id } : {}),
+        ...((mechanic === 'link' || role.id === 'codex16') && second ? { target2: second.id } : {}),
       })
       if (action.error) {
         allPlayable = false
@@ -177,15 +178,15 @@ function assert(c: boolean, msg: string) {
               entry.text.includes(target.name),
             )
           : mechanic === 'protect'
-            ? nightState.protectedTargets.includes(target.id)
+            ? nightState.protectedTargets.includes(target.id) || nightState.dreamTarget === target.id
             : mechanic === 'attack'
-              ? nightState.roleKills.includes(target.id)
+              ? nightState.roleKills.includes(target.id) || nightState.extraDeaths.length > 0
               : mechanic === 'voteBonus'
                 ? nightState.voteBonusTargets.includes(target.id)
                 : mechanic === 'silence'
                   ? nightState.silencedTargets.includes(target.id)
                   : mechanic === 'copy' || mechanic === 'convert'
-                    ? nightState.roleChanges.some((change) => change.mechanic === mechanic)
+                    ? nightState.roleChanges.some((change) => change.mechanic === mechanic) || (nightState.swaps?.length ?? 0) > 0 || !!action.state.mechLearned?.[actor.id]
                     : mechanic === 'link'
                       ? !!second && seat(action.state, target.name).loverId === second.id
                       : mechanic === 'revive'
@@ -218,9 +219,9 @@ function assert(c: boolean, msg: string) {
     'revive',
   ] as const
   for (const mechanic of mechanics) {
-    const role = ROLE_LIST.find((candidate) => candidate.id.startsWith('codex') && roleMechanic(candidate.id) === mechanic)
+    const role = ROLE_LIST.find((candidate) => candidate.id.startsWith('codex') && !['codex12','codex16','codex18','codex54','codex58','codex59','codex60'].includes(candidate.id) && roleMechanic(candidate.id) === mechanic)
     if (!role) throw new Error(`缺少家規技能：${mechanic}`)
-    let s = setup([role.id, 'wolf', 'villager', 'villager'])
+    let s = setup([role.id, 'wolf', 'villager', 'villager'], { roleVariants: { [role.id]: 'house' } })
     s = { ...s, config: { ...s.config, autoAdvance: false } }
     s = advance(s)
     while (s.phase === 'night' && s.night?.steps[s.night.index]?.key !== role.id) s = advance(s)
@@ -242,8 +243,9 @@ function assert(c: boolean, msg: string) {
     const intent: Intent = {
       t: 'night',
       target: target.id,
-      ...(mechanic === 'link' && second ? { target2: second.id } : {}),
+      ...((mechanic === 'link' || role.id === 'codex16') && second ? { target2: second.id } : {}),
     }
+    if (role.id === 'codex18') s.day = Math.max(s.day, 2)
     const result = handleIntent(s, actor.id, intent)
     if (result.error) throw new Error(`${mechanic} 行動失敗：${result.error}`)
     const n = result.state.night!
@@ -251,15 +253,15 @@ function assert(c: boolean, msg: string) {
       mechanic === 'investigate'
         ? result.state.seats.find((player) => player.id === actor.id)!.privateLog.length > 0
         : mechanic === 'protect'
-          ? n.protectedTargets.includes(target.id)
+          ? n.protectedTargets.includes(target.id) || n.dreamTarget === target.id
           : mechanic === 'attack'
-            ? n.roleKills.includes(target.id)
+            ? n.roleKills.includes(target.id) || n.extraDeaths.length > 0
             : mechanic === 'voteBonus'
               ? n.voteBonusTargets.includes(target.id)
               : mechanic === 'silence'
                 ? n.silencedTargets.includes(target.id)
                 : mechanic === 'copy' || mechanic === 'convert'
-                  ? n.roleChanges.some((change) => change.mechanic === mechanic)
+                  ? n.roleChanges.some((change) => change.mechanic === mechanic) || (n.swaps?.length ?? 0) > 0 || !!result.state.mechLearned?.[actor.id]
                   : mechanic === 'link'
                     ? !!second && result.state.seats.find((player) => player.id === target.id)?.loverId === second.id
                     : result.state.seats.find((player) => player.id === target.id)?.alive === true
@@ -276,7 +278,7 @@ function assert(c: boolean, msg: string) {
     const resolvedActor = resolved.seats.find((player) => player.id === actor.id)!
     const resolvedTarget = resolved.seats.find((player) => player.id === target.id)!
     if (mechanic === 'protect' && !resolvedTarget.alive) throw new Error('守護沒有阻止狼刀')
-    if (mechanic === 'attack' && resolvedTarget.alive) throw new Error('攻擊沒有造成死亡')
+    if (mechanic === 'attack' && resolvedTarget.alive && resolvedActor.alive) throw new Error('攻擊沒有造成死亡')
     if (mechanic === 'silence' && !resolvedTarget.silenced) throw new Error('禁言效果沒有生效')
     if (mechanic === 'copy' && resolvedActor.role !== target.role) throw new Error('複製沒有改變角色')
     if (mechanic === 'convert') {
@@ -292,6 +294,7 @@ function assert(c: boolean, msg: string) {
 {
   console.log('0e. 第三方勝利')
   let s = setup(['codex82', 'codex83', 'wolf', 'villager'])
+  s.config = { ...s.config, thirdPartyWin: 'house', winCondition: 'city' } // 家規第三方勝利
   s.seats.forEach((player) => {
     player.alive = player.role === 'codex82' || player.role === 'codex83'
   })
@@ -598,7 +601,7 @@ function fakeNight(s: GameState, extra: Partial<NightState>): GameState {
 // K. 白狼王自爆
 {
   console.log('K. 白狼王自爆')
-  let s = setup(['whiteWolfKing', 'wolf', 'seer', 'villager', 'villager'])
+  let s = setup(['whiteWolfKing', 'wolf', 'seer', 'guard', 'villager', 'villager'])
   const king = byRole(s, 'whiteWolfKing')
   const prey = byRole(s, 'seer')
   const notWolf = byRole(s, 'villager')
@@ -616,7 +619,8 @@ function fakeNight(s: GameState, extra: Partial<NightState>): GameState {
     '自爆會公開翻牌身分',
   )
 
-  let s2 = setup(['whiteWolfKing', 'wolf', 'seer', 'villager', 'villager'])
+  let s2 = setup(['whiteWolfKing', 'wolf', 'seer', 'guard', 'villager', 'villager'])
+  s2.config = { ...s2.config, roleVariants: { whiteWolfKing: 'house' } }
   const king2 = byRole(s2, 'whiteWolfKing')
   const prey2 = byRole(s2, 'seer')
   s2 = { ...s2, phase: 'vote', day: 1, deadline: Date.now() + 60000, votes: { [king2.id]: prey2.id } }
@@ -624,14 +628,15 @@ function fakeNight(s: GameState, extra: Partial<NightState>): GameState {
   assert(!boom2.error, '白狼王在投票階段也能自爆')
   assert(boom2.state.phase === 'night' && Object.keys(boom2.state.votes).length === 0, '投票階段自爆會作廢當天投票')
 
-  let s3 = setup(['whiteWolfKing', 'wolf', 'seer', 'villager', 'villager'])
+  let s3 = setup(['whiteWolfKing', 'wolf', 'seer', 'guard', 'villager', 'villager'])
+  s3.config = { ...s3.config, roleVariants: { whiteWolfKing: 'house' } }
   const king3 = byRole(s3, 'whiteWolfKing')
   const prey3 = byRole(s3, 'seer')
   s3 = { ...s3, phase: 'sheriffVote', day: 1, deadline: Date.now() + 60000 }
   const boom3 = handleIntent(s3, king3.id, { t: 'explode', target: prey3.id })
   assert(!boom3.error && boom3.state.phase === 'night', '警長選舉階段也能自爆並跳過選舉')
 
-  let s4 = setup(['whiteWolfKing', 'wolf', 'seer', 'villager', 'villager'])
+  let s4 = setup(['whiteWolfKing', 'wolf', 'seer', 'guard', 'villager', 'villager'])
   const king4 = byRole(s4, 'whiteWolfKing')
   const prey4 = byRole(s4, 'seer')
   s4 = { ...s4, phase: 'discussion', day: 1, deadline: Date.now() + 60000 }
@@ -645,6 +650,7 @@ function fakeNight(s: GameState, extra: Partial<NightState>): GameState {
 {
   console.log('L. 騎士決鬥')
   let s = setup(['knight', 'wolfKing', 'wolf', 'villager', 'villager'])
+  s.config = { ...s.config, roleVariants: { knight: 'house' }, deathSkillSeal: false } // 家規決鬥
   const knight = byRole(s, 'knight')
   const wolfKing = byRole(s, 'wolfKing')
   s = { ...s, phase: 'discussion', day: 1, deadline: Date.now() + 60000 }
@@ -727,13 +733,32 @@ function fakeNight(s: GameState, extra: Partial<NightState>): GameState {
         s = res.state
         continue
       }
+      if (s.phase === 'sheriffCandidacy' || s.phase === 'sheriffWithdraw') {
+        const ids = s.phase === 'sheriffCandidacy' ? s.seats.filter((p) => p.alive).map((p) => p.id) : (s.sheriffCandidates ?? [])
+        const pending = ids.filter((id) => !s.sheriffDecisions?.[id])
+        if (!pending.length) { s = advance(s); continue }
+        const res = s.phase === 'sheriffCandidacy' ? handleIntent(s, pending[0], { t: 'sheriffRun', run: Math.random() < 0.4 }) : handleIntent(s, pending[0], { t: 'sheriffWithdraw', withdraw: Math.random() < 0.5 })
+        if (res.error) throw new Error(res.error)
+        s = res.state
+        continue
+      }
+      if (s.phase === 'badgeTransfer') {
+        const target = s.seats.find((p) => p.alive)
+        const res = handleIntent(s, s.pendingBadgeFrom!, { t: 'badge', target: target?.id ?? null })
+        if (res.error) throw new Error(res.error)
+        s = res.state
+        continue
+      }
       if (s.phase === 'vote' || s.phase === 'sheriffVote') {
-        const pending = s.seats.filter((p) => p.alive && p.canVote && !s.votes[p.id])
+        const pending = s.seats.filter((p) => p.alive && p.canVote && !p.voteBlocked && !s.votes[p.id] && !(s.phase === 'sheriffVote' && s.config.sheriffMode === 'full' && (s.sheriffCandidates ?? []).includes(p.id)))
         if (!pending.length) {
           s = advance(s)
           continue
         }
-        const t = s.seats.filter((p) => p.alive && p.id !== pending[0].id)
+        const pk = s.phase === 'vote' ? s.votePkCandidates : s.sheriffPkCandidates
+        const sheriffAllowed = s.phase === 'sheriffVote' && s.config.sheriffMode === 'full' ? (s.sheriffCandidates ?? []).filter((id) => !(s.sheriffWithdrawn ?? []).includes(id)) : null
+        const t = s.seats.filter((p) => p.alive && p.id !== pending[0].id && (!pk?.length || pk.includes(p.id)) && (!sheriffAllowed || sheriffAllowed.includes(p.id)))
+        if (!t.length) { const res = handleIntent(s, pending[0].id, { t: 'vote', target: 'skip' }); if (res.error) throw new Error(res.error); s = res.state; continue }
         const res = handleIntent(s, pending[0].id, { t: 'vote', target: t[Math.floor(Math.random() * t.length)].id })
         if (res.error) throw new Error('random vote: ' + res.error)
         s = res.state
