@@ -11,6 +11,7 @@ import {
   type NightStepKey,
 } from '../data/ruleSets'
 import { QrCode, Stepper, Toggle, useCopy } from './ui'
+import { GLOBAL_RULE_OPTIONS, ROLE_VARIANTS, variantFor } from '../data/ruleVariants'
 
 const GROUPS = [
   { team: 'wolf' as const, label: '狼人陣營' },
@@ -293,6 +294,27 @@ export function Lobby({
                     <div className="role-row-main">
                       <span className="role-name">{r.name}</span>
                       <span className="role-skill">{r.skill}</span>
+                      {count > 0 && ROLE_VARIANTS[r.id] && (
+                        <label className="tiny">
+                          規則版本：
+                          <select
+                            value={variantFor(r.id, view.config).id}
+                            disabled={!isAdmin}
+                            onChange={(e) =>
+                              setConfig({
+                                roleVariants: { ...view.config.roleVariants, [r.id]: e.target.value },
+                              })
+                            }
+                          >
+                            {ROLE_VARIANTS[r.id]!.map((v) => (
+                              <option key={v.id} value={v.id}>
+                                {v.name}
+                              </option>
+                            ))}
+                          </select>
+                          <span className="muted"> {variantFor(r.id, view.config).desc}</span>
+                        </label>
+                      )}
                     </div>
                     {isAdmin ? (
                       <Stepper value={count} onChange={(v) => setRole(r.id, v)} min={0} max={players} />
@@ -334,18 +356,54 @@ export function Lobby({
           ))}
         </div>
 
+        <p className="config-label">全域規則版本（預設主流熱門版，選角色時可逐角改家規版）</p>
+        <div className="time-grid">
+          {(Object.entries(GLOBAL_RULE_OPTIONS) as [string, readonly { id: string; name: string; desc: string }[]][]).map(
+            ([key, options]) => (
+              <label key={key} className="time-field">
+                <span>{{ winCondition: '勝利條件', sheriffMode: '警長制', tieVote: '平票處理', thirdPartyWin: '第三方勝利', genericMechanicMode: '通用角色強度' }[key] ?? key}</span>
+                <select
+                  value={String(view.config[key as keyof GameConfig])}
+                  disabled={!isAdmin}
+                  onChange={(e) => setConfig({ [key]: e.target.value } as Partial<GameConfig>)}
+                >
+                  {options.map((o) => (
+                    <option key={o.id} value={o.id}>
+                      {o.name}
+                    </option>
+                  ))}
+                </select>
+                <span className="tiny muted">
+                  {options.find((o) => o.id === String(view.config[key as keyof GameConfig]))?.desc}
+                </span>
+              </label>
+            ),
+          )}
+        </div>
         <div className="toggle-list">
           <Toggle
-            label="啟用警長（第一天投票選出，1.5 票）"
-            checked={view.config.sheriff}
+            label="狼人可自爆（主流版）"
+            checked={view.config.wolfExplode}
             disabled={!isAdmin}
-            onChange={(v) => setConfig({ sheriff: v })}
+            onChange={(v) => setConfig({ wolfExplode: v })}
           />
           <Toggle
-            label="女巫可以自救"
-            checked={view.config.witchSelfSave}
+            label="狼人可自刀／空刀（主流版）"
+            checked={view.config.wolfSelfKill}
             disabled={!isAdmin}
-            onChange={(v) => setConfig({ witchSelfSave: v })}
+            onChange={(v) => setConfig({ wolfSelfKill: v })}
+          />
+          <Toggle
+            label="死亡技能封印（毒殺/殉情/魅惑/決鬥/自爆不可開槍）"
+            checked={view.config.deathSkillSeal}
+            disabled={!isAdmin}
+            onChange={(v) => setConfig({ deathSkillSeal: v })}
+          />
+          <Toggle
+            label="同守同救死亡"
+            checked={view.config.sameGuardHealKills}
+            disabled={!isAdmin}
+            onChange={(v) => setConfig({ sameGuardHealKills: v })}
           />
           <Toggle
             label="自動推進流程（關閉時由房主手動按下一步）"

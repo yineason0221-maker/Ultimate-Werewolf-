@@ -159,6 +159,15 @@ export interface RuleSet {
   witchSelfSave: boolean
   sameGuardHealKills: boolean
   sheriff: boolean
+  winCondition?: GameConfig['winCondition']
+  sheriffMode?: GameConfig['sheriffMode']
+  wolfExplode?: boolean
+  wolfSelfKill?: boolean
+  deathSkillSeal?: boolean
+  tieVote?: GameConfig['tieVote']
+  thirdPartyWin?: GameConfig['thirdPartyWin']
+  genericMechanicMode?: GameConfig['genericMechanicMode']
+  roleVariants?: GameConfig['roleVariants']
 }
 
 export const RULE_SETS: RuleSet[] = [
@@ -281,12 +290,28 @@ export function sanitizeNightOrder(raw: unknown): NightStepKey[] {
 
 export function patchFromRuleSet(id: string): Partial<GameConfig> {
   const pack = ruleSetById(id)
+  const mainstream = {
+    winCondition: 'edge' as const, sheriffMode: 'full' as const, wolfExplode: true,
+    wolfSelfKill: true, deathSkillSeal: true, tieVote: 'pk' as const,
+    thirdPartyWin: 'mainstream' as const, genericMechanicMode: 'limited' as const,
+    roleVariants: {} as GameConfig['roleVariants'],
+  }
+  const house = {
+    winCondition: 'city' as const, sheriffMode: 'simple' as const, wolfExplode: false,
+    wolfSelfKill: false, deathSkillSeal: false, tieVote: 'none' as const,
+    thirdPartyWin: 'house' as const, genericMechanicMode: 'house' as const,
+    roleVariants: {} as GameConfig['roleVariants'],
+  }
+  const base = pack.id === 'tw-family' || pack.id === 'custom' ? house : mainstream
   return {
+    ...base,
     ruleSetId: pack.id,
     nightOrder: completeNightOrder(pack.nightOrder),
     roleCounts: { ...pack.roleCounts },
     witchSelfSave: pack.witchSelfSave,
     sameGuardHealKills: pack.sameGuardHealKills,
     sheriff: pack.sheriff,
+    sheriffMode: pack.sheriff ? base.sheriffMode : 'off',
+    winCondition: pack.id === 'beginner' ? 'city' : base.winCondition,
   }
 }

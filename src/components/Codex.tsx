@@ -2,6 +2,7 @@ import { useMemo, useState } from 'react'
 import { CODEX, CATEGORY_LABEL, type CodexEntry } from '../data/codex'
 import { codexRoleId, ROLE_LIST, ROLES, TEAM_LABEL } from '../data/roles'
 import { codexArt } from '../data/roleArt'
+import { ROLE_VARIANTS } from '../data/ruleVariants'
 import { Modal, TeamBadge } from './ui'
 import type { Theme } from '../hooks'
 import { ThemeButton } from './Landing'
@@ -156,6 +157,22 @@ export function Codex({ onBack, theme, onToggleTheme }: { onBack: () => void; th
                 <section>
                   <h4>{selectedRole.mechanic ? '自動化家規' : '完整規則（本遊戲採用）'}</h4>
                   <p>{selectedRole.detailed}</p>
+                  {ROLE_VARIANTS[selectedRole.id] && (
+                    <div>
+                      <h4>規則版本（開房選角色時可切換，預設第一項）</h4>
+                      <ul>
+                        {ROLE_VARIANTS[selectedRole.id]!.map((v, i) => (
+                          <li key={v.id}>
+                            <b>
+                              {v.name}
+                              {i === 0 ? '（預設）' : ''}
+                            </b>
+                            ：{v.desc}
+                          </li>
+                        ))}
+                      </ul>
+                    </div>
+                  )}
                 </section>
                 <div className="detail-meta">
                   <span>陣營：{TEAM_LABEL[selectedRole.team]}</span>
